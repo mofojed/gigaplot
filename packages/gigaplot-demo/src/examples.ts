@@ -904,8 +904,9 @@ export const examples: PlotExample[] = [
       "A construction schedule a million rows long: level after level of a " +
       "portfolio of buildings, each trade a summary over its tasks, one task " +
       "per row, over working hours only. Scroll down through it, shift+scroll " +
-      "or drag to move in time, and ctrl+scroll or pinch to zoom. Double " +
-      "click to see all of it at once.",
+      "or drag to move in time, and ctrl+scroll or pinch to zoom. Scroll " +
+      "over the time axis to zoom time alone, or shift+drag a box to zoom " +
+      "to it. Double click to see all of it at once.",
     wheel: "pan",
     initialViewport: SCHEDULE_INITIAL_VIEWPORT,
     createSource: () => createConstructionSchedule(1_000_000, 3),

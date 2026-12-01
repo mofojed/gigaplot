@@ -112,6 +112,8 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 | `tooltipBorderColor`  | `#5b5a5c`                  | Tooltip box and hovered x axis label border    |
 | `tooltipPadding`      | `6`                        | Space inside the tooltip box and hover labels  |
 | `tooltipOffset`       | `12`                       | Gap between the cursor and the tooltip box     |
+| `zoomBoxBorderColor`  | `#f0f0ee`                  | Outline of the box drawn by a shift drag to zoom |
+| `zoomBoxFillColor`    | `rgba(240, 240, 238, 0.1)` | Fill of the box drawn by a shift drag to zoom  |
 | `hoverMarkerSize`     | `8`                        | Markers on hovered points                      |
 | `hoverGuideWidth`     | `1`                        | Guide lines from hovered points to the axes, and the outline of a hovered gantt bar |
 | `hoverGuideDash`      | `[3, 3]`                   | Dash pattern of the hover guide lines          |

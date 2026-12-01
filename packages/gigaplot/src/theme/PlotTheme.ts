@@ -81,6 +81,10 @@ export interface PlotTheme {
   tooltipPadding: number;
   /** Gap in pixels between the cursor and the tooltip box. */
   tooltipOffset: number;
+  /** Outline of the box drawn while shift dragging to zoom to it. */
+  zoomBoxBorderColor: string;
+  /** Fill of the box drawn while shift dragging to zoom to it. */
+  zoomBoxFillColor: string;
   /** Diameter in pixels of the marker drawn on each hovered point. */
   hoverMarkerSize: number;
   /** Width in pixels of the guide lines from hovered points to the axes. */
@@ -150,6 +154,8 @@ export const defaultPlotTheme: Readonly<PlotTheme> = Object.freeze({
   tooltipBorderColor: '#5b5a5c',
   tooltipPadding: 6,
   tooltipOffset: 12,
+  zoomBoxBorderColor: '#f0f0ee',
+  zoomBoxFillColor: 'rgba(240, 240, 238, 0.1)',
   hoverMarkerSize: 8,
   hoverGuideWidth: 1,
   hoverGuideDash: Object.freeze([3, 3]) as number[],

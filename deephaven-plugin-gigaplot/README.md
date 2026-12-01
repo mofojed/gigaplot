@@ -381,7 +381,7 @@ schedule_plot = gp.gantt(
 - Any other string names an axis of your own, which is drawn on the right, or along the top, after the others there.
 - `gp.axis(side=..., title=..., scale=...)` is an axis of its own, with those settings. Pass the same one to several plots to share it.
 
-Zooming and panning move every axis together, and double clicking takes each back to its own data. Hovering lists every layer's values, each in the units of its axis, and labels them on the axes they are drawn against.
+Zooming and panning move every axis together, and double clicking takes each back to its own data. Scrolling over an axis zooms it alone, and dragging with shift held zooms to the box drawn. Hovering lists every layer's values, each in the units of its axis, and labels them on the axes they are drawn against.
 
 ```python
 from deephaven import agg, empty_table

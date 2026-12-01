@@ -303,6 +303,55 @@ test("scrolls down a million row gantt schedule with the wheel", async ({
   await expect(page.getByTestId("plot-error")).toHaveCount(0);
 });
 
+test("zooms one axis with the wheel over it, or to a box dragged with shift", async ({
+  page,
+}) => {
+  await page.getByTestId("renderer-select").selectOption("canvas");
+  await page.getByTestId("example-gantt-schedule").click();
+  await expectReady(page);
+  const box = await page.locator(DATA_CANVAS).boundingBox();
+  expect(box).not.toBeNull();
+  const area = box ?? { x: 0, y: 0, width: 0, height: 0 };
+  // The tick labels beside the plot area: rows on the left, time below
+  const rowLabels = () =>
+    page.screenshot({
+      clip: { x: area.x - 60, y: area.y, width: 60, height: area.height },
+    });
+  const timeLabels = () =>
+    page.screenshot({
+      clip: {
+        x: area.x,
+        y: area.y + area.height,
+        width: area.width,
+        height: 16,
+      },
+    });
+  const rowsBefore = await rowLabels();
+  const timeBefore = await timeLabels();
+
+  // Over the time axis, the wheel zooms time alone
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height + 8);
+  await page.mouse.wheel(0, 300);
+  await expectReady(page);
+  expect((await timeLabels()).equals(timeBefore)).toBe(false);
+  expect((await rowLabels()).equals(rowsBefore)).toBe(true);
+
+  // A box dragged with shift zooms into rows too
+  const timeZoomed = await timeLabels();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(area.x + area.width * 0.2, area.y + area.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width * 0.5, area.y + area.height * 0.5, {
+    steps: 4,
+  });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expectReady(page);
+  expect((await rowLabels()).equals(rowsBefore)).toBe(false);
+  expect((await timeLabels()).equals(timeZoomed)).toBe(false);
+  await expect(page.getByTestId("plot-error")).toHaveCount(0);
+});
+
 test("ticks a million job gantt chart, growing running jobs", async ({
   page,
 }) => {

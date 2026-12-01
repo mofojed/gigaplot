@@ -1292,3 +1292,102 @@ describe('wheel and initial viewport', () => {
     view.destroy();
   });
 });
+
+describe('zooming one axis', () => {
+  async function makeView() {
+    const view = new PlotView(container, makeSource(), {
+      registry: makeRegistry(makeRenderer()),
+      initialViewport: { xMin: 0, xMax: 1, yMin: 0, yMax: 1 },
+    });
+    const idle = waitForIdle(view);
+    await view.initialize();
+    await idle;
+    return view;
+  }
+
+  function pointer(type: string, x: number, y: number, shiftKey = false) {
+    // jsdom has no PointerEvent, and pointer capture needs a real pointer
+    const event = new MouseEvent(type, { clientX: x, clientY: y, shiftKey });
+    Object.assign(event, { pointerId: 1 });
+    container.dispatchEvent(event);
+  }
+
+  beforeEach(() => {
+    container.setPointerCapture = jest.fn();
+    container.hasPointerCapture = jest.fn(() => true);
+    container.releasePointerCapture = jest.fn();
+  });
+
+  it('zooms only the axis the wheel is over', async () => {
+    const view = await makeView();
+    const area = view.getPlotArea();
+    const centerX = area.left + area.width / 2;
+    const centerY = area.top + area.height / 2;
+
+    // Below the plot area, over the x axis' tick labels
+    container.dispatchEvent(
+      new WheelEvent('wheel', {
+        clientX: centerX,
+        clientY: area.top + area.height + 4,
+        deltaY: -100,
+      })
+    );
+    const zoomedX = view.getViewport();
+    expect(zoomedX.xMax - zoomedX.xMin).toBeLessThan(1);
+    expect([zoomedX.yMin, zoomedX.yMax]).toEqual([0, 1]);
+
+    // Left of it, over the y axis'
+    container.dispatchEvent(
+      new WheelEvent('wheel', {
+        clientX: area.left - 4,
+        clientY: centerY,
+        deltaY: -100,
+      })
+    );
+    const zoomedY = view.getViewport();
+    expect(zoomedY.yMax - zoomedY.yMin).toBeLessThan(1);
+    expect([zoomedY.xMin, zoomedY.xMax]).toEqual([zoomedX.xMin, zoomedX.xMax]);
+    view.destroy();
+  });
+
+  it('zooms to a box dragged with shift, or along one axis for a flat one', async () => {
+    const view = await makeView();
+    const { left, top, width, height } = view.getPlotArea();
+    const at = (fx: number, fy: number): [number, number] => [
+      left + width * fx,
+      top + height * fy,
+    ];
+
+    pointer('pointerdown', ...at(0.25, 0.25), true);
+    pointer('pointermove', ...at(0.75, 0.5));
+    pointer('pointerup', ...at(0.75, 0.5));
+    const box = view.getViewport();
+    expect(box.xMin).toBeCloseTo(0.25);
+    expect(box.xMax).toBeCloseTo(0.75);
+    expect(box.yMin).toBeCloseTo(0.5);
+    expect(box.yMax).toBeCloseTo(0.75);
+
+    // Flat, so x alone: half of the box's x, and all of its y
+    pointer('pointerdown', ...at(0, 0.5), true);
+    pointer('pointermove', ...at(0.5, 0.5));
+    pointer('pointerup', ...at(0.5, 0.5));
+    const flat = view.getViewport();
+    expect(flat.xMin).toBeCloseTo(0.25);
+    expect(flat.xMax).toBeCloseTo(0.5);
+    expect(flat.yMin).toBeCloseTo(0.5);
+    expect(flat.yMax).toBeCloseTo(0.75);
+    view.destroy();
+  });
+
+  it('pans rather than zooms when dragged without shift', async () => {
+    const view = await makeView();
+    const { left, top, width, height } = view.getPlotArea();
+    pointer('pointerdown', left + width / 2, top + height / 2);
+    pointer('pointermove', left + width / 4, top + height / 2);
+    pointer('pointerup', left + width / 4, top + height / 2);
+    const { xMin, xMax } = view.getViewport();
+    expect(xMax - xMin).toBeCloseTo(1);
+    expect(xMin).toBeCloseTo(0.25);
+    view.destroy();
+  });
+});

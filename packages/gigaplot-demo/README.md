@@ -13,7 +13,8 @@ Then open <http://localhost:9020/gigaplot/>.
 
 Pick an example from the sidebar and a renderer from the dropdown. The header
 shows which renderer actually resolved, which is how you confirm a fallback
-happened. Scroll to zoom, drag to pan, and double click to reset. On 3D
+happened. Scroll to zoom, or scroll over an axis to zoom just that axis. Drag
+to pan, shift+drag to zoom to a box, and double click to reset. On 3D
 examples, drag to rotate instead.
 
 The URL's hash names the example, so <http://localhost:9020/gigaplot/#doom>

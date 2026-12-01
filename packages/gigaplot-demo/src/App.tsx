@@ -542,7 +542,8 @@ export function App(): JSX.Element {
             "Drag to spin, or focus the cube and use the arrow keys."}
           {layout !== "cube" &&
             hasPlot2D &&
-            "Scroll to zoom, drag to pan, double click to reset."}
+            "Scroll to zoom, or scroll over an axis to zoom just it. Drag to " +
+              "pan, shift+drag to zoom to a box, double click to reset."}
           {layout !== "cube" && hasPlot2D && hasPlot3D && " "}
           {layout !== "cube" &&
             hasPlot3D &&

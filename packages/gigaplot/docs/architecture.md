@@ -127,6 +127,12 @@ plot instead, down and across as a wheel or trackpad moves, and across with
 shift held, as a long document scrolls, and zooms with ctrl or cmd held, which
 is also how browsers report a trackpad pinch.
 
+Either way, the wheel over an axis' tick labels zooms that axis alone, such as
+time on a schedule while its rows stay readable. Dragging with shift held
+draws a box and zooms to it on release; a box no more than a few pixels tall
+zooms x alone, and one as narrow zooms y alone. Axes besides the primary ones
+follow through their links, as for any zoom.
+
 ## Rendering
 
 `PlotView` never draws synchronously. Changes call `invalidate()`, which
@@ -367,7 +373,7 @@ change and hands the result to both `AxisPainter` and the renderer. See
 
 ## What is not here yet
 
-Interactive legends (toggling series), zooming one axis on its own, hover on
+Interactive legends (toggling series), hover on
 plots under a CSS transform (the
 cursor is mapped through the bounding client rect), scales on 3D axes, series
 types beyond scatter, line, area, OHLC, candlestick, and gantt, and 3D series

@@ -46,6 +46,8 @@ export interface HoverPaintInput {
   theme: PlotTheme;
   hover: PlotHover | undefined;
   options: ResolvedTooltipOptions;
+  /** The box being dragged out to zoom to, in pixels from the container. */
+  zoomBox?: Box;
 }
 
 /** A row of the tooltip box. Rows without a color have no swatch. */
@@ -73,7 +75,7 @@ interface AxisInfo {
   formatter?: AxisValueFormatter;
 }
 
-interface Box {
+export interface Box {
   left: number;
   top: number;
   width: number;
@@ -184,8 +186,11 @@ export class HoverPainter {
     if (context == null) {
       return;
     }
-    const { width, height, area, viewport, hover, options } = input;
+    const { width, height, area, viewport, hover, options, zoomBox } = input;
     context.clearRect(0, 0, width, height);
+    if (zoomBox != null) {
+      this.paintZoomBox(input, zoomBox);
+    }
     const xSpan = viewport.xMax - viewport.xMin;
     if (hover == null || hover.points.length === 0 || !(xSpan > 0)) {
       return;
@@ -241,6 +246,21 @@ export class HoverPainter {
         HoverPainter.toScreenY(input, {}, hover.y)
       );
     }
+  }
+
+  private paintZoomBox({ theme }: HoverPaintInput, box: Box): void {
+    const context = this.context as CanvasRenderingContext2D;
+    context.fillStyle = theme.zoomBoxFillColor;
+    context.fillRect(box.left, box.top, box.width, box.height);
+    context.strokeStyle = theme.zoomBoxBorderColor;
+    context.lineWidth = 1;
+    context.setLineDash([]);
+    context.strokeRect(
+      Math.round(box.left) + 0.5,
+      Math.round(box.top) + 0.5,
+      Math.max(0, Math.round(box.width) - 1),
+      Math.max(0, Math.round(box.height) - 1)
+    );
   }
 
   /** The viewport a point is drawn in: its series', or the plot's. */

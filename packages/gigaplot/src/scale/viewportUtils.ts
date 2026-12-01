@@ -5,7 +5,9 @@ export function zoomBounds(
   bounds: Bounds,
   factor: number,
   anchorX: number,
-  anchorY: number
+  anchorY: number,
+  /** Zooms y by this instead, such as 1 to zoom x alone. Defaults to `factor`. */
+  yFactor = factor
 ): Bounds {
   const xSpan = bounds.xMax - bounds.xMin;
   const ySpan = bounds.yMax - bounds.yMin;
@@ -14,8 +16,8 @@ export function zoomBounds(
   return {
     xMin: xCenter - xSpan * anchorX * factor,
     xMax: xCenter + xSpan * (1 - anchorX) * factor,
-    yMin: yCenter - ySpan * anchorY * factor,
-    yMax: yCenter + ySpan * (1 - anchorY) * factor,
+    yMin: yCenter - ySpan * anchorY * yFactor,
+    yMax: yCenter + ySpan * (1 - anchorY) * yFactor,
   };
 }
 

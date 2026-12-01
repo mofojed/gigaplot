@@ -68,6 +68,11 @@ const DEFAULT_VIEWPORT: Bounds = { xMin: 0, xMax: 1, yMin: 0, yMax: 1 };
 const ZOOM_STEP = 1.1;
 /** Pixels scrolled per line, for wheel events that count lines. */
 const WHEEL_LINE_PIXELS = 16;
+/**
+ * A zoom box this few pixels across or less zooms only along its other
+ * side, so a wide flat box zooms x alone, and a tall thin one y alone.
+ */
+const ZOOM_BOX_MIN_PIXELS = 5;
 /** Space between the widest y tick label and the left edge, in pixels. */
 const Y_TICK_LABEL_EDGE_GAP = 4;
 /** The left margin grows in steps of this many pixels to fit y tick labels. */
@@ -121,7 +126,10 @@ export interface PlotViewOptions {
    * change, so the plot follows a theme switch. Defaults to true.
    */
   followCssTheme?: boolean;
-  /** Enables wheel zoom, drag pan, and double click reset. Defaults to true. */
+  /**
+   * Enables wheel zoom, drag pan, shift drag box zoom, and double click
+   * reset. The wheel over an axis zooms it alone. Defaults to true.
+   */
   interactive?: boolean;
   /**
    * What the mouse wheel does. `zoom`, the default, zooms about the cursor.
@@ -429,6 +437,14 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private isDestroyed = false;
 
   private dragOrigin: { x: number; y: number } | undefined;
+
+  /**
+   * Where a shift drag to zoom to a box started, and where it is now, in
+   * pixels from the container, kept within the plot area.
+   */
+  private zoomBox:
+    | { start: { x: number; y: number }; end: { x: number; y: number } }
+    | undefined;
 
   constructor(
     container: HTMLElement,
@@ -1380,6 +1396,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       theme: this.theme,
       hover,
       options: this.tooltip,
+      zoomBox: this.getZoomBoxRect(),
     });
     if (!hoverPointsEqual(previous, hover)) {
       this.emit('hover', { hover: hoverToData(hover, this.scales) });
@@ -1828,10 +1845,55 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.emit('error', { error });
   }
 
+  /** A point in pixels from the container, from a pointer or wheel event. */
+  private toContainerPoint(event: MouseEvent): { x: number; y: number } {
+    const rect = this.container.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  /**
+   * The dimension of the axis at a point in the container, if the point is
+   * over an axis' tick labels or title, beside the plot area.
+   */
+  private getAxisDimensionAt(point: {
+    x: number;
+    y: number;
+  }): 'x' | 'y' | undefined {
+    const area = this.getPlotArea();
+    const right = area.left + area.width;
+    const bottom = area.top + area.height;
+    const isAcross = point.x >= area.left && point.x <= right;
+    const isAlong = point.y >= area.top && point.y <= bottom;
+    const axis = this.getPlacedAxes().find(({ side, offset, size }) => {
+      const reach = offset + size;
+      switch (side) {
+        case 'bottom':
+          return isAcross && point.y > bottom && point.y <= bottom + reach;
+        case 'top':
+          return isAcross && point.y < area.top && point.y >= area.top - reach;
+        case 'left':
+          return isAlong && point.x < area.left && point.x >= area.left - reach;
+        case 'right':
+          return isAlong && point.x > right && point.x <= right + reach;
+        default:
+          return false;
+      }
+    });
+    return axis?.dimension;
+  }
+
   private handleWheel(event: WheelEvent): void {
     event.preventDefault();
     const area = this.getPlotArea();
-    if (this.options.wheel === 'pan' && !event.ctrlKey && !event.metaKey) {
+    const point = this.toContainerPoint(event);
+    // Over an axis, the wheel zooms that axis alone, whatever it otherwise does
+    const axisDimension = this.getAxisDimensionAt(point);
+    if (
+      axisDimension == null &&
+      this.options.wheel === 'pan' &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
       let scale = 1;
       if (event.deltaMode === 1) {
         scale = WHEEL_LINE_PIXELS;
@@ -1854,29 +1916,97 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       );
       return;
     }
-    const rect = this.container.getBoundingClientRect();
-    const anchorX = (event.clientX - rect.left - area.left) / area.width;
-    const anchorY = 1 - (event.clientY - rect.top - area.top) / area.height;
+    const anchorX = (point.x - area.left) / area.width;
+    const anchorY = 1 - (point.y - area.top) / area.height;
     const factor = event.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
     this.setPlotViewport(
       zoomBounds(
         this.viewport,
-        factor,
+        axisDimension === 'y' ? 1 : factor,
         Math.min(1, Math.max(0, anchorX)),
-        Math.min(1, Math.max(0, anchorY))
+        Math.min(1, Math.max(0, anchorY)),
+        axisDimension === 'x' ? 1 : factor
       )
     );
   }
 
+  /** A point kept within the plot area. */
+  private clampToPlotArea(point: { x: number; y: number }): {
+    x: number;
+    y: number;
+  } {
+    const area = this.getPlotArea();
+    return {
+      x: Math.min(area.left + area.width, Math.max(area.left, point.x)),
+      y: Math.min(area.top + area.height, Math.max(area.top, point.y)),
+    };
+  }
+
+  /** The zoom box being dragged out, in pixels, if any. */
+  private getZoomBoxRect():
+    { left: number; top: number; width: number; height: number } | undefined {
+    const box = this.zoomBox;
+    if (box == null) {
+      return undefined;
+    }
+    const area = this.getPlotArea();
+    const { start, end } = box;
+    const width = Math.abs(end.x - start.x);
+    const height = Math.abs(end.y - start.y);
+    // A box too thin to zoom along a side spans the whole plot along it
+    const isXOnly = height <= ZOOM_BOX_MIN_PIXELS;
+    const isYOnly = width <= ZOOM_BOX_MIN_PIXELS;
+    return {
+      left: isYOnly && !isXOnly ? area.left : Math.min(start.x, end.x),
+      top: isXOnly && !isYOnly ? area.top : Math.min(start.y, end.y),
+      width: isYOnly && !isXOnly ? area.width : width,
+      height: isXOnly && !isYOnly ? area.height : height,
+    };
+  }
+
+  /**
+   * Zooms to the box dragged out. A box too thin along one side zooms the
+   * other alone, and one too small on both sides does nothing.
+   */
+  private zoomToBox(): void {
+    const rect = this.getZoomBoxRect();
+    const box = this.zoomBox;
+    this.zoomBox = undefined;
+    this.invalidateHover();
+    if (rect == null || box == null) {
+      return;
+    }
+    const width = Math.abs(box.end.x - box.start.x);
+    const height = Math.abs(box.end.y - box.start.y);
+    if (width <= ZOOM_BOX_MIN_PIXELS && height <= ZOOM_BOX_MIN_PIXELS) {
+      return;
+    }
+    const area = this.getPlotArea();
+    const { viewport } = this;
+    const xPerPixel = (viewport.xMax - viewport.xMin) / area.width;
+    const yPerPixel = (viewport.yMax - viewport.yMin) / area.height;
+    this.setPlotViewport({
+      xMin: viewport.xMin + (rect.left - area.left) * xPerPixel,
+      xMax: viewport.xMin + (rect.left + rect.width - area.left) * xPerPixel,
+      yMin: viewport.yMax - (rect.top + rect.height - area.top) * yPerPixel,
+      yMax: viewport.yMax - (rect.top - area.top) * yPerPixel,
+    });
+  }
+
   private handlePointerDown(event: PointerEvent): void {
-    this.dragOrigin = { x: event.clientX, y: event.clientY };
     this.container.setPointerCapture(event.pointerId);
     // A tooltip would trail the cursor across the data while panning
     this.setPointer(undefined);
+    if (event.shiftKey) {
+      const start = this.clampToPlotArea(this.toContainerPoint(event));
+      this.zoomBox = { start, end: start };
+      return;
+    }
+    this.dragOrigin = { x: event.clientX, y: event.clientY };
   }
 
   private handleHoverMove(event: PointerEvent): void {
-    if (this.dragOrigin != null) {
+    if (this.dragOrigin != null || this.zoomBox != null) {
       return;
     }
     const rect = this.container.getBoundingClientRect();
@@ -1899,6 +2029,11 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   }
 
   private handlePointerMove(event: PointerEvent): void {
+    if (this.zoomBox != null) {
+      this.zoomBox.end = this.clampToPlotArea(this.toContainerPoint(event));
+      this.invalidateHover();
+      return;
+    }
     const { dragOrigin } = this;
     if (dragOrigin == null) {
       return;
@@ -1917,6 +2052,12 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
 
   private handlePointerUp(event: PointerEvent): void {
     this.dragOrigin = undefined;
+    if (event.type === 'pointercancel') {
+      this.zoomBox = undefined;
+      this.invalidateHover();
+    } else if (this.zoomBox != null) {
+      this.zoomToBox();
+    }
     if (this.container.hasPointerCapture(event.pointerId)) {
       this.container.releasePointerCapture(event.pointerId);
     }

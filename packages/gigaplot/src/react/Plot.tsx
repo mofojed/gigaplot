@@ -25,7 +25,10 @@ export interface PlotProps {
   theme?: PlotThemeOverrides;
   /** Follows page theme switches by re-reading CSS variables. Defaults to true. */
   followCssTheme?: boolean;
-  /** Enables wheel zoom, drag pan, and double click reset. Defaults to true. */
+  /**
+   * Enables wheel zoom, drag pan, shift drag box zoom, and double click
+   * reset. The wheel over an axis zooms it alone. Defaults to true.
+   */
   interactive?: boolean;
   /**
    * What the mouse wheel does: `zoom`, the default, or `pan`, which scrolls
