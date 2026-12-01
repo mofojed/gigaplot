@@ -350,10 +350,19 @@ export const ohlcDownsampler: Downsampler = (input, request) => {
 
 /**
  * A `gantt` series with no more than one bar per this many pixels of the plot
- * area is returned whole, so panning and zooming it needs no new request and
- * a ticking source can apply its deltas directly.
+ * area, and no more than {@link GANTT_MAX_WHOLE_BARS}, is returned whole, so
+ * panning and zooming it needs no new request and a ticking source can apply
+ * its deltas directly.
  */
 export const GANTT_PIXELS_PER_BAR = 16;
+
+/**
+ * The most bars a `gantt` series can have to be returned whole, whatever the
+ * size of the plot. Drawing, labelling, and hovering scan every bar the plot
+ * holds each frame, so this bounds that cost; a series covering far more than
+ * is in view is cheaper downsampled to the bars in view on each request.
+ */
+export const GANTT_MAX_WHOLE_BARS = 10_000;
 
 /**
  * Bars in a row whose gap is less than this many pixels are drawn as one,
@@ -373,7 +382,8 @@ const GANTT_MERGE_GAP_PIXELS = 0.5;
  * keeps the row of its first bar. Rows are expected a whole number apart, as
  * a renderer draws them. The input need not be sorted. Bars are binned in the
  * request's scales. Series without `xEnd`, or with few enough bars, see
- * {@link GANTT_PIXELS_PER_BAR}, are returned unchanged.
+ * {@link GANTT_PIXELS_PER_BAR} and {@link GANTT_MAX_WHOLE_BARS}, are returned
+ * unchanged.
  */
 export const ganttDownsampler: Downsampler = (input, request) => {
   const { viewport, pixelSize } = request;
@@ -381,7 +391,8 @@ export const ganttDownsampler: Downsampler = (input, request) => {
   const rows = Math.max(1, Math.floor(pixelSize.height));
   if (
     !isGanttSeriesData(input) ||
-    input.length * GANTT_PIXELS_PER_BAR <= columns * rows
+    (input.length <= GANTT_MAX_WHOLE_BARS &&
+      input.length * GANTT_PIXELS_PER_BAR <= columns * rows)
   ) {
     return input;
   }

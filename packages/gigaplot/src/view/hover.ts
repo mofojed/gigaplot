@@ -9,7 +9,11 @@ import {
   type SeriesData,
   type SeriesStyle,
 } from '../model/PlotTypes';
-import { getGanttBarRect } from '../renderers/ganttBars';
+import {
+  GANTT_MIN_BAR_HEIGHT,
+  getGanttBarRect,
+  getGanttHalfBarHeight,
+} from '../renderers/ganttBars';
 import { isOhlcBarIncreasing } from '../renderers/ohlcBars';
 import { getSeriesColor, type PlotTheme } from '../theme/PlotTheme';
 
@@ -229,26 +233,37 @@ function findGanttBar(
 ): number {
   let best = -1;
   let bestDistance = Infinity;
+  // How far from its row a bar can be hovered, to skip the rest cheaply,
+  // since this runs over every bar on every move of the cursor
+  const rowReach =
+    Math.max(
+      getGanttHalfBarHeight(theme, style),
+      (GANTT_MIN_BAR_HEIGHT * yPerPixel) / 2
+    ) +
+    radius * yPerPixel;
   for (let i = 0; i < data.length; i += 1) {
-    const rect = getGanttBarRect(
-      data.x[i],
-      data.xEnd[i],
-      data.y[i],
-      theme,
-      xPerPixel,
-      yPerPixel,
-      style
-    );
-    if (rect != null) {
-      const dx =
-        Math.max(rect.xMin - cursorX, 0, cursorX - rect.xMax) / xPerPixel;
-      const dy =
-        Math.max(rect.yMin - cursorY, 0, cursorY - rect.yMax) / yPerPixel;
-      if (dx <= radius && dy <= radius) {
-        const distance = dx * dx + dy * dy;
-        if (distance <= bestDistance) {
-          best = i;
-          bestDistance = distance;
+    // Written so a missing row, NaN, is skipped too
+    if (Math.abs(data.y[i] - cursorY) <= rowReach) {
+      const rect = getGanttBarRect(
+        data.x[i],
+        data.xEnd[i],
+        data.y[i],
+        theme,
+        xPerPixel,
+        yPerPixel,
+        style
+      );
+      if (rect != null) {
+        const dx =
+          Math.max(rect.xMin - cursorX, 0, cursorX - rect.xMax) / xPerPixel;
+        const dy =
+          Math.max(rect.yMin - cursorY, 0, cursorY - rect.yMax) / yPerPixel;
+        if (dx <= radius && dy <= radius) {
+          const distance = dx * dx + dy * dy;
+          if (distance <= bestDistance) {
+            best = i;
+            bestDistance = distance;
+          }
         }
       }
     }

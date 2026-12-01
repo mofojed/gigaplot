@@ -292,6 +292,24 @@ describe('ganttDownsampler', () => {
     expect(ganttDownsampler(data, ganttRequest())).toBe(data);
   });
 
+  it('reduces a long series to the bars in view, however large the plot', () => {
+    // A bar per row, far more rows than are in view on a large plot
+    const count = 150_000;
+    const rows = Array.from({ length: count }, (_unused, i) => -i);
+    const data = ganttSeriesDataFromArrays(
+      rows.map(() => 0),
+      rows.map(() => 10),
+      rows
+    );
+    const result = ganttDownsampler(data, {
+      seriesId: 'test',
+      viewport: { xMin: 0, xMax: 100, yMin: -29.5, yMax: 0.5 },
+      pixelSize: { width: 2500, height: 1400 },
+      style: {},
+    });
+    expect(result.length).toBeLessThan(40);
+  });
+
   it('drops bars out of view and merges those that overlap in a row', () => {
     const result = ganttDownsampler(
       bars([0, 10, 0], [5, 20, 0], [-50, -10, 0], [40, 60, 0]),

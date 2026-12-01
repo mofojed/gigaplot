@@ -150,8 +150,12 @@ The input need not be sorted. Bars are bucketed by pixel row with a counting
 sort and merged per pixel column, so it runs in time linear in the bars plus
 the pixels, and its working arrays are kept between calls, since a ticking
 plot may downsample millions of bars every frame. A series with no more than
-one bar per `GANTT_PIXELS_PER_BAR` pixels of the plot area is returned whole,
-and complete, so panning it needs no new request and deltas apply directly.
+one bar per `GANTT_PIXELS_PER_BAR` pixels of the plot area, and no more than
+`GANTT_MAX_WHOLE_BARS` bars, is returned whole, and complete, so panning it
+needs no new request and deltas apply directly. The cap does not grow with the
+plot: drawing, labelling, and hovering scan every bar the plot holds on each
+frame, so a long schedule in a large window is cheaper downsampled to the bars
+in view.
 
 ### `identityDownsampler`
 
