@@ -743,8 +743,8 @@ export function padBounds(bounds: Bounds, fraction = 0.05): Bounds {
 }
 
 /**
- * Returns true if the two bounds are equal within a small relative epsilon.
- * Only x and y are compared.
+ * Returns true if the two bounds are equal within a small epsilon relative to
+ * the span of each axis. Only x and y are compared.
  */
 export function boundsEqual(
   a: Bounds | undefined,
@@ -757,16 +757,16 @@ export function boundsEqual(
   if (a == null || b == null) {
     return false;
   }
-  const scale =
-    Math.max(
-      Math.abs(a.xMax - a.xMin),
-      Math.abs(a.yMax - a.yMin),
-      Number.MIN_VALUE
-    ) * epsilon;
+  // Each axis by its own span, since their units can differ by many orders
+  // of magnitude, such as nanosecond timestamps against rows
+  const xScale =
+    Math.max(Math.abs(a.xMax - a.xMin), Number.MIN_VALUE) * epsilon;
+  const yScale =
+    Math.max(Math.abs(a.yMax - a.yMin), Number.MIN_VALUE) * epsilon;
   return (
-    Math.abs(a.xMin - b.xMin) <= scale &&
-    Math.abs(a.xMax - b.xMax) <= scale &&
-    Math.abs(a.yMin - b.yMin) <= scale &&
-    Math.abs(a.yMax - b.yMax) <= scale
+    Math.abs(a.xMin - b.xMin) <= xScale &&
+    Math.abs(a.xMax - b.xMax) <= xScale &&
+    Math.abs(a.yMin - b.yMin) <= yScale &&
+    Math.abs(a.yMax - b.yMax) <= yScale
   );
 }

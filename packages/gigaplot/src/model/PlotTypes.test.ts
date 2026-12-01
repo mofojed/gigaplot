@@ -108,6 +108,16 @@ describe('boundsEqual', () => {
     expect(boundsEqual(a, b)).toBe(true);
   });
 
+  it('compares each axis against its own span', () => {
+    // Nanosecond timestamps along x, and rows along y
+    expect(
+      boundsEqual(
+        { xMin: 0, xMax: 1e15, yMin: -30, yMax: 0 },
+        { xMin: 0, xMax: 1e15, yMin: -40, yMax: -10 }
+      )
+    ).toBe(false);
+  });
+
   it('detects real differences', () => {
     expect(
       boundsEqual(
