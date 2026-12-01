@@ -89,7 +89,9 @@ function snapScaledRange(
  * table once the resolution has changed by a factor of two. Line, area, and
  * bar plots ignore the y viewport, since every y value in an x bin is drawn
  * anyway. Bars are binned like `ohlcDownsampler` does in memory, so neighbours
- * end up `OHLC_BAR_PIXELS / 2` to `OHLC_BAR_PIXELS` pixels apart.
+ * end up `OHLC_BAR_PIXELS / 2` to `OHLC_BAR_PIXELS` pixels apart. Gantt bars
+ * are binned by the pixel, along x and in rows along y, so each pixel row
+ * merges the bars it covers.
  */
 export function getDownsampleParams(
   request: Pick<
@@ -126,6 +128,16 @@ export function getDownsampleParams(
     return null;
   }
   const [yMin, yMax] = snapScaledRange(viewport.yMin, viewport.yMax, yScale);
+  if (type === "gantt") {
+    return {
+      x_min: xMin,
+      x_max: xMax,
+      x_bin: floorPowerOfTwo(xSpan / pixelSize.width),
+      y_min: yMin,
+      y_max: yMax,
+      y_bin: floorPowerOfTwo(ySpan / pixelSize.height),
+    };
+  }
   return {
     x_min: xMin,
     x_max: xMax,
@@ -138,7 +150,8 @@ export function getDownsampleParams(
 
 /**
  * Positions along x per pixel column that a table downsampled with `params`
- * resolves: data units on a linear axis. Lines keep every extreme per bin, so a bin is one column; scatter
+ * resolves: data units on a linear axis. Lines keep every extreme per bin, and
+ * gantt bars every edge, so a bin is one column; scatter
  * cells are drawn up to {@link SCATTER_CELL_PIXELS} columns wide, and bars up
  * to `OHLC_BAR_PIXELS` apart.
  */
@@ -146,7 +159,7 @@ export function getParamsXResolution(
   params: DownsampleParams,
   type: PlotSeriesType,
 ): number {
-  if (isLineSeriesType(type)) {
+  if (isLineSeriesType(type) || type === "gantt") {
     return params.x_bin;
   }
   return (

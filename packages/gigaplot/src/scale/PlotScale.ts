@@ -151,9 +151,9 @@ export function toPlotTicks(
   fallback: AxisTickGenerator | undefined
 ): AxisTickGenerator {
   const generate = scale.ticks ?? fallback ?? linearTicks;
-  return (min, max, targetCount) => {
+  return (min, max, targetCount, maxCount) => {
     const [low, high] = getDataRange(scale, min, max);
-    const ticks = generate(low, high, targetCount);
+    const ticks = generate(low, high, targetCount, maxCount);
     const placed: AxisTick[] = [];
     for (let i = 0; i < ticks.length; i += 1) {
       const { value, label } = ticks[i];
@@ -280,6 +280,9 @@ export function toPlotSeriesData(
   }
   if (data.z != null) {
     mapped.z = data.z.slice(0, length);
+  }
+  if (data.xEnd != null) {
+    mapped.xEnd = mapX(data.xEnd);
   }
   if (data.base != null) {
     const base = mapY(data.base);

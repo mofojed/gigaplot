@@ -16,6 +16,7 @@ November 2026.
 | `area`          | `dx.area`        |
 | `ohlc`          | `dx.ohlc`        |
 | `candlestick`   | `dx.candlestick` |
+| `gantt`         | `dx.timeline`    |
 | `scatter3d`     | `dx.scatter_3d`  |
 | `line3d`        | `dx.line_3d`     |
 
@@ -104,6 +105,20 @@ Stacking, the default as in dx, and `groupnorm` are done. gigaplot also has
 | More than one axis, and lists of axis titles, as in section 1                                                                                                           | Library |
 
 dx bars take no `by`, so that gap does not apply here.
+
+### gantt
+
+`by`, which splits bars into series, `x_start`, `x_end`, and `y` categories
+are done, like `dx.timeline`. gigaplot also downsamples millions of bars on the
+server, follows ticking tables, and takes `x_scale`, such as a calendar.
+
+| dx feature                                                                                              | Work in |
+| ------------------------------------------------------------------------------------------------------- | ------- |
+| `color` as its own column apart from `by`, and `color_discrete_sequence`. `color_discrete_map` is done. | Plugin  |
+| `pattern_shape`, `pattern_shape_sequence`, `pattern_shape_map`                                          | Library |
+| `text` on bars, and `hover_name` and more columns in hover                                              | Library |
+| Layered gantt plots sharing rows. Each numbers its own rows, so they need their own y axes.             | Python  |
+| Rows in another order than first appearance, such as sorted, like `category_orders`                     | Python  |
 
 ### scatter3d
 

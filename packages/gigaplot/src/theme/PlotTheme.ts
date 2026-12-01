@@ -62,6 +62,16 @@ export interface PlotTheme {
    * the smallest x spacing between bars.
    */
   ohlcBarWidth: number;
+  /**
+   * Height of a `gantt` bar as a fraction of its row, whose rows are 1 apart
+   * along y. Bars are at least a pixel tall however far the plot zooms out.
+   */
+  ganttBarHeight: number;
+  /**
+   * Narrowest a `gantt` bar is drawn, in pixels, so short tasks and
+   * milestones of no duration still show.
+   */
+  ganttMinBarWidth: number;
   /** Background of the tooltip box and the axis label for the hovered x. */
   tooltipBackgroundColor: string;
   tooltipTextColor: string;
@@ -133,6 +143,8 @@ export const defaultPlotTheme: Readonly<PlotTheme> = Object.freeze({
   ohlcIncreasingColor: '#9bd96c',
   ohlcDecreasingColor: '#f85e85',
   ohlcBarWidth: 0.6,
+  ganttBarHeight: 0.8,
+  ganttMinBarWidth: 1,
   tooltipBackgroundColor: '#403e41',
   tooltipTextColor: '#f0f0ee',
   tooltipBorderColor: '#5b5a5c',

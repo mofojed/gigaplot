@@ -136,6 +136,23 @@ requires input sorted by `x`, and it returns the input when nothing is merged.
 
 `StaticDataSource` uses it for bar series unless a `downsampler` is given.
 
+### `ganttDownsampler` (default for `gantt`)
+
+Drops bars outside the viewport, then merges what each pixel row would draw:
+bars in a row that start in the same pixel column, or that overlap or come
+within half a pixel of each other, become one bar over their union. Rows less
+than a pixel apart share a pixel row and merge with each other, each merged bar
+keeping the row of its first bar. Every pixel a bar covers stays covered, so the
+result draws like every bar would, and a busy row is a handful of bars however
+many it holds.
+
+The input need not be sorted. Bars are bucketed by pixel row with a counting
+sort and merged per pixel column, so it runs in time linear in the bars plus
+the pixels, and its working arrays are kept between calls, since a ticking
+plot may downsample millions of bars every frame. A series with no more than
+one bar per `GANTT_PIXELS_PER_BAR` pixels of the plot area is returned whole,
+and complete, so panning it needs no new request and deltas apply directly.
+
 ### `identityDownsampler`
 
 Returns the input untouched. Useful for small series and tests.

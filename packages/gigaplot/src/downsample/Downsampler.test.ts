@@ -1,5 +1,6 @@
 import type { SeriesDataRequest } from '../model/PlotDataSource';
 import {
+  ganttSeriesDataFromArrays,
   isOhlcSeriesData,
   ohlcSeriesDataFromArrays,
   seriesDataFromArrays,
@@ -7,6 +8,7 @@ import {
 } from '../model/PlotTypes';
 import {
   OHLC_BAR_PIXELS,
+  ganttDownsampler,
   identityDownsampler,
   lttbDownsampler,
   minMaxDownsampler,
@@ -248,5 +250,99 @@ describe('with a scale', () => {
     });
     // 200 units over 80 pixels at 8 pixels a bar is a bin of 16 units
     expect(scaled.length).toBe(Math.ceil(200 / 16));
+  });
+});
+
+describe('ganttDownsampler', () => {
+  /** One pixel per x unit, and `rowsPerPixel` rows per pixel along y. */
+  function ganttRequest(rowsPerPixel = 0.1): SeriesDataRequest {
+    return {
+      seriesId: 'test',
+      viewport: { xMin: 0, xMax: 100, yMin: 0, yMax: 10 * rowsPerPixel },
+      pixelSize: { width: 100, height: 10 },
+      style: {},
+    };
+  }
+
+  /** Bars as `[start, end, row]`, padded with bars far out of view. */
+  function bars(...list: [number, number, number][]) {
+    // Enough bars that the data is more than fits at full fidelity
+    const padding = Array.from(
+      { length: 300 },
+      (_unused, i): [number, number, number] => [1000 + i, 1001 + i, 0]
+    );
+    const all = [...list, ...padding];
+    return ganttSeriesDataFromArrays(
+      all.map(([start]) => start),
+      all.map(([, end]) => end),
+      all.map(([, , row]) => row)
+    );
+  }
+
+  function toBars(data: SeriesData): [number, number, number][] {
+    return Array.from({ length: data.length }, (_unused, i) => [
+      data.x[i],
+      data.xEnd?.[i] ?? Number.NaN,
+      data.y[i],
+    ]);
+  }
+
+  it('returns the input whole when there are few enough bars', () => {
+    const data = ganttSeriesDataFromArrays([0, 10], [5, 20], [0, 1]);
+    expect(ganttDownsampler(data, ganttRequest())).toBe(data);
+  });
+
+  it('drops bars out of view and merges those that overlap in a row', () => {
+    const result = ganttDownsampler(
+      bars([0, 10, 0], [5, 20, 0], [-50, -10, 0], [40, 60, 0]),
+      ganttRequest()
+    );
+    expect(toBars(result)).toEqual([
+      [0, 20, 0],
+      [40, 60, 0],
+    ]);
+  });
+
+  it('keeps rows more than a pixel apart, and gaps wider than half a pixel, apart', () => {
+    const result = ganttDownsampler(
+      bars([0, 10, 0], [10.6, 20, 0], [0, 10, 0.5]),
+      ganttRequest(0.1)
+    );
+    expect(toBars(result)).toEqual([
+      [0, 10, 0],
+      [10.6, 20, 0],
+      [0, 10, 0.5],
+    ]);
+  });
+
+  it('merges rows sharing a pixel, and bars left of the view', () => {
+    const result = ganttDownsampler(
+      bars([-30, 5, 0], [-20, 15, 1], [12, 30, 2]),
+      ganttRequest(10)
+    );
+    expect(toBars(result)).toEqual([[-30, 30, 0]]);
+  });
+
+  it('keeps a bar whose row is just past the edge of a view zoomed far in', () => {
+    // A tenth of a row on screen, from 0.45 to 0.55: row 0 reaches in from
+    // below and row 1 from above, and neither is merged with the other
+    const result = ganttDownsampler(bars([0, 10, 0], [20, 30, 1]), {
+      ...ganttRequest(),
+      viewport: { xMin: 0, xMax: 100, yMin: 0.45, yMax: 0.55 },
+    });
+    expect(toBars(result)).toEqual([
+      [0, 10, 0],
+      [20, 30, 1],
+    ]);
+  });
+
+  it('measures pixels along the x scale', () => {
+    // Breaks remove 10 to 90, so the bars either side touch on screen
+    const xScale = createRangeBreakScale({ breaks: [{ start: 10, end: 90 }] });
+    const result = ganttDownsampler(bars([0, 10, 0], [90, 95, 0]), {
+      ...ganttRequest(),
+      xScale,
+    });
+    expect(toBars(result)).toEqual([[0, 95, 0]]);
   });
 });

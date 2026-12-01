@@ -5,7 +5,8 @@
  * origin. Keeping them relative preserves precision for domains such as epoch
  * millisecond timestamps, which lose ~2 minutes of resolution when stored as an
  * absolute f32. Bars store five `f32` per point instead: x, open, high, low,
- * and close, and areas three: x, y, and the base of the fill.
+ * and close, areas three: x, y, and the base of the fill, and gantt bars a
+ * `vec4<f32>`: start, end, row, and 1 if the bar is drawn at all.
  */
 
 const SHARED = /* wgsl */ `
@@ -23,7 +24,9 @@ struct Uniforms {
   grid: vec4<f32>,
   // Bars that close below their open are drawn in this instead of color
   decreasingColor: vec4<f32>,
-  // (half a bar's width in data units, 1 for candlesticks, unused, unused)
+  // OHLC: (half a bar's width in data units, 1 for candlesticks, unused,
+  // unused). Gantt: (half a bar's height in data units, least height in grid
+  // pixels, unused, unused)
   bar: vec4<f32>,
 };
 
@@ -399,5 +402,86 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
     discard;
   }
   return vec4<f32>(input.color.rgb * alpha, alpha);
+}
+`;
+
+/**
+ * Draws `gantt` bars, one instanced quad each, from start to end across x and
+ * half the bar height either side of the row along y. A bar narrower than
+ * `size` grid pixels, or shorter than `bar.y`, grows about its center to that,
+ * so short tasks and dense rows still show.
+ *
+ * Bars are axis aligned, so a pixel's coverage is exactly the overlap of its
+ * square with the bar, which keeps edges crisp where they fall on pixel
+ * boundaries and antialiased where they do not. Bars with no start or row are
+ * flagged off on upload, since WGSL does not reliably keep NaN checks.
+ */
+export const GANTT_SHADER = /* wgsl */ `${SHARED}
+@group(0) @binding(1) var<storage, read> bars: array<vec4<f32>>;
+
+struct VertexOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) grid: vec2<f32>,
+  // (left, bottom, right, top), in grid pixels
+  @location(1) @interpolate(flat) rect: vec4<f32>,
+};
+
+@vertex
+fn vertexMain(
+  @builtin(vertex_index) vertexIndex: u32,
+  @builtin(instance_index) instanceIndex: u32
+) -> VertexOutput {
+  let bar = bars[instanceIndex];
+  var output: VertexOutput;
+  if (bar.w < 0.5) {
+    // Every corner at one point outside clip space draws nothing
+    output.position = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    output.grid = vec2<f32>(0.0, 0.0);
+    output.rect = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    return output;
+  }
+  let halfHeight = uniforms.bar.x;
+  let corner0 = toGrid(vec2<f32>(bar.x, bar.z - halfHeight));
+  let corner1 = toGrid(vec2<f32>(bar.y, bar.z + halfHeight));
+  var left = min(corner0.x, corner1.x);
+  var right = max(corner0.x, corner1.x);
+  var bottom = min(corner0.y, corner1.y);
+  var top = max(corner0.y, corner1.y);
+  let minWidth = uniforms.size;
+  if (right - left < minWidth) {
+    let center = (left + right) * 0.5;
+    left = center - minWidth * 0.5;
+    right = center + minWidth * 0.5;
+  }
+  let minHeight = uniforms.bar.y;
+  if (top - bottom < minHeight) {
+    let middle = (bottom + top) * 0.5;
+    bottom = middle - minHeight * 0.5;
+    top = middle + minHeight * 0.5;
+  }
+
+  let pad = padding();
+  let corner = quadCorner(vertexIndex);
+  let position = vec2<f32>(
+    select(left - pad, right + pad, corner.x > 0.0),
+    select(bottom - pad, top + pad, corner.y > 0.0)
+  );
+  output.position = vec4<f32>(gridToClip(position), 0.0, 1.0);
+  output.grid = position;
+  output.rect = vec4<f32>(left, bottom, right, top);
+  return output;
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
+  let point = samplePosition(input.grid);
+  let rect = input.rect;
+  let across = clamp(min(point.x + 0.5, rect.z) - max(point.x - 0.5, rect.x), 0.0, 1.0);
+  let along = clamp(min(point.y + 0.5, rect.w) - max(point.y - 0.5, rect.y), 0.0, 1.0);
+  let alpha = uniforms.color.a * across * along;
+  if (alpha <= 0.0) {
+    discard;
+  }
+  return vec4<f32>(uniforms.color.rgb * alpha, alpha);
 }
 `;

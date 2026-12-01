@@ -26,6 +26,17 @@ describe("snapRange", () => {
 });
 
 describe("getDownsampleParams", () => {
+  it("bins gantt plots a pixel wide and a pixel tall", () => {
+    const params = getDownsampleParams(
+      { viewport: { xMin: 0, xMax: 1000, yMin: -250, yMax: 0 }, pixelSize },
+      "gantt",
+    );
+    expect(params).toMatchObject({ x_bin: 1, y_bin: 0.5 });
+    expect(params?.y_min).toBeLessThanOrEqual(-250);
+    expect(params?.y_max).toBeGreaterThanOrEqual(0);
+    expect(params != null && getParamsXResolution(params, "gantt")).toBe(1);
+  });
+
   it.each(["line", "area"] as const)(
     "bins %s plots a pixel wide, ignoring y",
     (type) => {

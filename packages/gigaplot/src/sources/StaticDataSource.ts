@@ -18,6 +18,7 @@ import {
   type SeriesStyle,
 } from '../model/PlotTypes';
 import {
+  ganttDownsampler,
   minMaxDownsampler,
   ohlcDownsampler,
   type Downsampler,
@@ -51,10 +52,21 @@ export interface StaticDataSourceOptions {
   zAxisFormatter?: AxisValueFormatter;
   /**
    * Applied to every 2D series. Defaults to {@link ohlcDownsampler} for
-   * `ohlc` and `candlestick` series, and {@link minMaxDownsampler} for the
-   * rest. 3D series are never downsampled.
+   * `ohlc` and `candlestick` series, {@link ganttDownsampler} for `gantt`
+   * series, and {@link minMaxDownsampler} for the rest. 3D series are never
+   * downsampled.
    */
   downsampler?: Downsampler;
+}
+
+/** The downsampler a series of `type` gets unless the options give one. */
+export function getDefaultDownsampler(
+  type: PlotSeriesType | undefined
+): Downsampler {
+  if (type != null && isOhlcSeriesType(type)) {
+    return ohlcDownsampler;
+  }
+  return type === 'gantt' ? ganttDownsampler : minMaxDownsampler;
 }
 
 /**
@@ -134,11 +146,7 @@ export class StaticDataSource extends AbstractPlotDataSource {
     if (type != null && is3DSeriesType(type)) {
       return { data, complete: true };
     }
-    const downsampler =
-      this.downsampler ??
-      (type != null && isOhlcSeriesType(type)
-        ? ohlcDownsampler
-        : minMaxDownsampler);
+    const downsampler = this.downsampler ?? getDefaultDownsampler(type);
     const downsampled = downsampler(data, request);
     return { data: downsampled, complete: downsampled.length === data.length };
   }

@@ -133,7 +133,10 @@ uniform struct of 96 bytes:
 Line and scatter read `array<vec2<f32>>` points; the OHLC pipeline, used for
 both `ohlc` and `candlestick`, reads five `f32` per bar (x, open, high, low,
 close); the area pipelines read three per point (x, y, base), and the line
-shader is shared with areas through a `point(i)` accessor. A series' buffer
+shader is shared with areas through a `point(i)` accessor. The gantt pipeline
+reads a `vec4<f32>` per bar (start, end, row, and 1 if it is drawn), since
+WGSL does not reliably keep NaN checks, so bars missing a start or row are
+flagged off on upload rather than tested in the shader. A series' buffer
 stride follows its data, or for areas its type, so a buffer is reallocated
 when a series switches layout.
 

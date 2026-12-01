@@ -4,8 +4,9 @@ A plotting library built from the ground up around swappable GPU renderers and
 data sources that are not tied to Deephaven.
 
 WebGPU is the primary renderer. A Canvas 2D renderer ships as the fallback for
-platforms where WebGPU is unavailable. Scatter, line, area, OHLC, and
-candlestick series are supported in 2D, and scatter and line series in 3D. 2D
+platforms where WebGPU is unavailable. Scatter, line, area, OHLC,
+candlestick, and gantt series are supported in 2D, and scatter and line series
+in 3D. 2D
 axes can be logarithmic, exponential, or a power, or skip ranges such as the
 nights and weekends of a business calendar.
 

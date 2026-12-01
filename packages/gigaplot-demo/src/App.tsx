@@ -308,6 +308,8 @@ export function App(): JSX.Element {
         // Hover hit tests in screen space, which a 3D transform skews
         tooltip={layout === "cube" ? false : tooltip}
         legendPosition={legendPosition}
+        wheel={example.wheel}
+        initialViewport={example.initialViewport}
         xScale={example.plotScales?.[index]?.xScale}
         yScale={example.plotScales?.[index]?.yScale}
         rendererPreference={RENDERER_PREFERENCES[rendererChoice]}

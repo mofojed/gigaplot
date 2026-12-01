@@ -62,6 +62,9 @@ const WEBGPU_EXAMPLES = [
   "stacked-area",
   "ohlc",
   "candlestick",
+  "gantt",
+  "gantt-schedule",
+  "gantt-cluster",
   "downsample",
   "streaming",
   "scatter-3d",
@@ -152,6 +155,49 @@ test("fills areas and zooms them without WebGPU errors", async ({ page }) => {
     expect((await canvas.screenshot()).equals(before)).toBe(false);
     await expectDrawn(page);
   }
+  expect(errors).toEqual([]);
+});
+
+test("draws, zooms, and ticks gantt bars without WebGPU errors", async ({
+  page,
+}) => {
+  // Gantt bars have a pipeline and buffer layout of their own, so a mistake
+  // in either would only be logged
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("WebGPU")) {
+      errors.push(message.text());
+    }
+  });
+  await page.getByTestId("renderer-select").selectOption("webgpu");
+  await page.getByTestId("example-gantt-cluster").click();
+  await expectReady(page);
+  await expect(page.getByTestId("active-renderer")).toHaveText("webgpu");
+  await expectDrawn(page);
+
+  // Running jobs grow at the right edge, which the plot follows until
+  // zoomed. Software WebGPU draws a frame of this many bars slowly enough
+  // that screenshots stall while it ticks, so it is compared once stopped.
+  const canvas = page.locator(DATA_CANVAS);
+  const before = await canvas.screenshot();
+  await page.getByTestId("toggle-streaming").click();
+  await page.waitForTimeout(1000);
+  await page.getByTestId("toggle-streaming").click();
+  await expectReady(page);
+  await expect
+    .poll(async () => (await canvas.screenshot()).equals(before))
+    .toBe(false);
+
+  const ticked = await canvas.screenshot();
+  const box = await canvas.boundingBox();
+  await page.mouse.move(
+    (box?.x ?? 0) + (box?.width ?? 0) / 2,
+    (box?.y ?? 0) + (box?.height ?? 0) / 2,
+  );
+  await page.mouse.wheel(0, -1200);
+  await expectReady(page);
+  expect((await canvas.screenshot()).equals(ticked)).toBe(false);
+  await expectDrawn(page);
   expect(errors).toEqual([]);
 });
 

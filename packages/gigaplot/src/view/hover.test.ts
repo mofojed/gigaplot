@@ -1,4 +1,5 @@
 import {
+  ganttSeriesDataFromArrays,
   ohlcSeriesDataFromArrays,
   seriesDataFromArrays,
   type PlotShape,
@@ -312,5 +313,55 @@ describe('spreadLabels', () => {
 
   it('keeps labels within bounds by pushing back from the edge', () => {
     expect(spreadLabels([99, 98, 97], 10, 5, 95)).toEqual([95, 85, 75]);
+  });
+});
+
+describe('gantt', () => {
+  const shape: PlotShape = {
+    series: [{ id: 'g', name: 'Tasks', type: 'gantt' }],
+  };
+  // Rows are 10 pixels apart and bars 8 tall: row 5 from 46 to 54 pixels
+  // down, and row 4 from 56 to 64
+  const hitGantt = (cursor: { x: number; y: number }) =>
+    findHover({
+      shape,
+      viewport: { xMin: 0, xMax: 100, yMin: 0, yMax: 10 },
+      area: AREA,
+      cursor,
+      theme: { ...defaultPlotTheme, hoverDistance: 2 },
+      getSeriesData: () =>
+        ganttSeriesDataFromArrays([10, 30, 20], [40, 60, 25], [4, 4, 5]),
+    });
+
+  it('reports the bar under the cursor, the last drawn of those overlapping', () => {
+    expect(hitGantt({ x: 35, y: 60 })?.points).toEqual([
+      expect.objectContaining({ x: 30, xEnd: 60, y: 4, type: 'gantt' }),
+    ]);
+  });
+
+  it('reports only the nearest bars of every series', () => {
+    const hover = findHover({
+      shape: {
+        series: [
+          { id: 'a', name: 'A', type: 'gantt' },
+          { id: 'b', name: 'B', type: 'gantt' },
+        ],
+      },
+      viewport: { xMin: 0, xMax: 100, yMin: 0, yMax: 10 },
+      area: AREA,
+      cursor: { x: 22, y: 53 },
+      theme: { ...defaultPlotTheme, hoverDistance: 6 },
+      // A's bar is under the cursor, and B's a row below, 3 pixels away
+      getSeriesData: id =>
+        id === 'a'
+          ? ganttSeriesDataFromArrays([20], [25], [5])
+          : ganttSeriesDataFromArrays([20], [25], [4]),
+    });
+    expect(hover?.points.map(point => point.seriesId)).toEqual(['a']);
+  });
+
+  it('reports a bar within the hover distance, but not one further', () => {
+    expect(hitGantt({ x: 22, y: 45 })?.points[0]).toMatchObject({ y: 5 });
+    expect(hitGantt({ x: 22, y: 41 })).toBeUndefined();
   });
 });

@@ -4,7 +4,7 @@ import type { AxisTick } from '../model/PlotTypes';
  * Picks a "nice" step size (1, 2, 5, or 10 times a power of ten) that is at
  * least `roughStep`.
  */
-function niceStep(roughStep: number): number {
+export function niceStep(roughStep: number): number {
   if (roughStep <= 0 || !Number.isFinite(roughStep)) {
     return 1;
   }

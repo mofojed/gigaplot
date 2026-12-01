@@ -27,14 +27,15 @@ keeps the two independently replaceable.
 
 ## DOM layout
 
-`PlotView` builds four stacked canvases inside the container:
+`PlotView` builds five stacked canvases inside the container:
 
-| Layer                               | Size           | Drawn by        |
-| ----------------------------------- | -------------- | --------------- |
-| `canvas[data-dh-plot-layer=axes]`   | Full container | `AxisPainter`   |
-| `canvas[data-dh-plot-layer=data]`   | Plot area only | The renderer    |
-| `canvas[data-dh-plot-layer=legend]` | Full container | `LegendPainter` |
-| `canvas[data-dh-plot-layer=hover]`  | Full container | `HoverPainter`  |
+| Layer                               | Size           | Drawn by          |
+| ----------------------------------- | -------------- | ----------------- |
+| `canvas[data-dh-plot-layer=axes]`   | Full container | `AxisPainter`     |
+| `canvas[data-dh-plot-layer=data]`   | Plot area only | The renderer      |
+| `canvas[data-dh-plot-layer=labels]` | Full container | `BarLabelPainter` |
+| `canvas[data-dh-plot-layer=legend]` | Full container | `LegendPainter`   |
+| `canvas[data-dh-plot-layer=hover]`  | Full container | `HoverPainter`    |
 
 The data canvas is positioned inside the theme margins and sized to exactly the
 plot area. A renderer therefore maps the viewport onto its whole canvas and
@@ -44,6 +45,13 @@ axes, gridlines, and legend. The legend sits above the data so series never
 cover it. With `legendPosition: 'right'` it is drawn beside the plot area
 instead, and the plot area narrows to fit the widest series name, up to 40% of
 the plot's width.
+
+Text on the data, such as the labels beside `gantt` bars with `barLabels`, is
+drawn by `BarLabelPainter` on a layer of its own between the data and the
+legend, since renderers draw data only. It reads the data the renderer holds,
+as hover does, labels a bar with its row's name from the y axis formatter, and
+only draws while rows are tall enough for text, up to `MAX_BAR_LABELS` a
+frame.
 
 The container carries two attributes that are useful for tests and debugging:
 
@@ -109,6 +117,16 @@ A plot starts unpinned and keeps its viewport on the full extent of the data, so
 a streaming source stays in frame as it grows. The first zoom or pan pins the
 viewport and stops the following; double clicking resets and unpins it again.
 
+A plot given an `initialViewport` starts pinned there instead, such as on the
+first rows of a long schedule, and double clicking still shows all of it. A
+source can send one in its shape too, once it knows its bounds; the plot moves
+there the first time a shape has one, unless the user has already moved it.
+
+The wheel zooms about the cursor by default. With `wheel: 'pan'` it scrolls the
+plot instead, down and across as a wheel or trackpad moves, and across with
+shift held, as a long document scrolls, and zooms with ctrl or cmd held, which
+is also how browsers report a trackpad pinch.
+
 ## Rendering
 
 `PlotView` never draws synchronously. Changes call `invalidate()`, which
@@ -138,6 +156,12 @@ downsampled or not.
   on a row of its own.
 - **Scatter** series report their point nearest the cursor only when it is
   within half the point size plus `hoverDistance` pixels.
+- **Gantt** series report the bar under the cursor, as drawn at its least
+  size, or else the nearest within `hoverDistance` pixels. Bars of every gantt
+  series compete, so only the nearest are reported, and a bar in the next row
+  is not listed with the one under the cursor. The tooltip box is headed by the
+  bar's row, formatted by the y axis, and lists its start and end, and the
+  marker outlines the bar.
 
 `HoverPainter` draws the result on its own layer above the data. Moving the
 cursor marks only that layer dirty, so the renderer and `AxisPainter` do not
@@ -180,7 +204,9 @@ Each series owns:
 
 - a storage buffer of `vec2<f32>` positions, or for `ohlc` and `candlestick`
   series five `f32` per bar: x, open, high, low, and close, or for `area`
-  series three `f32` per point: x, y, and the base of the fill,
+  series three `f32` per point: x, y, and the base of the fill, or for `gantt`
+  series a `vec4<f32>` per bar: start, end, row, and 1 if the bar has a start
+  and row to draw at,
 - a uniform buffer holding the viewport, colors, resolution, and size,
 - for an `area`, a second uniform buffer with the stops of its fill, up to 16.
 
@@ -188,6 +214,13 @@ Bars are drawn as instanced, axis aligned strokes: three per `ohlc` bar (the
 low to high line and the open and close ticks) and two per `candlestick` (the
 line and the body). Bar width comes from the smallest x gap between bars,
 recomputed when the data changes, times the theme's `ohlcBarWidth`.
+
+Gantt bars are one instanced quad each, from start to end, and the theme's
+`ganttBarHeight` of a row tall, rows being 1 apart along y. A bar narrower than
+`ganttMinBarWidth` pixels, or shorter than a pixel, grows about its center, so
+milestones and dense rows still show. Bars are axis aligned, so a pixel's
+coverage is the exact overlap of its square with the bar, which keeps edges on
+pixel boundaries crisp.
 
 Areas are drawn in two passes, in both renderers: every area's fill first,
 then every series as usual, which draws an area's line along its top. So a
@@ -337,6 +370,7 @@ change and hands the result to both `AxisPainter` and the renderer. See
 Interactive legends (toggling series), zooming one axis on its own, hover on
 plots under a CSS transform (the
 cursor is mapped through the bounding client rect), scales on 3D axes, series
-types beyond scatter, line, area, OHLC, and candlestick, and 3D series types
+types beyond scatter, line, area, OHLC, candlestick, and gantt, and 3D series
+types
 beyond scatter and line. The Deephaven backed data source lives in
 the [plugin](../../../deephaven-plugin-gigaplot), not in this package.

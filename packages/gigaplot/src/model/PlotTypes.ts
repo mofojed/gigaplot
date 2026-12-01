@@ -8,7 +8,14 @@ import type { PlotScale } from '../scale/PlotScale';
 
 /** The kinds of series that can be drawn. Renderers advertise which they support. */
 export type PlotSeriesType =
-  'scatter' | 'line' | 'area' | 'ohlc' | 'candlestick' | 'scatter3d' | 'line3d';
+  | 'scatter'
+  | 'line'
+  | 'area'
+  | 'ohlc'
+  | 'candlestick'
+  | 'gantt'
+  | 'scatter3d'
+  | 'line3d';
 
 /** Series types drawn in three dimensions, from `x`, `y`, and `z` columns. */
 export type Plot3DSeriesType = 'scatter3d' | 'line3d';
@@ -33,6 +40,17 @@ export type OhlcSeriesType = 'ohlc' | 'candlestick';
 export function isOhlcSeriesType(type: PlotSeriesType): type is OhlcSeriesType {
   return type === 'ohlc' || type === 'candlestick';
 }
+
+/**
+ * True for series drawn as a bar per point from `x` to `xEnd`, in the row at
+ * `y`, such as the tasks of a schedule.
+ */
+export function isGanttSeriesType(type: PlotSeriesType): boolean {
+  return type === 'gantt';
+}
+
+/** Half the height of a row of a `gantt` series, in y units: rows are 1 apart. */
+export const GANTT_ROW_HALF_HEIGHT = 0.5;
 
 /**
  * An axis aligned rectangle in data space. Bounds of 3D data also carry
@@ -76,13 +94,15 @@ export interface PixelSize {
  * `ohlc` and `candlestick` series also carry `open`, `high`, and `low`, parallel
  * to the others, with `y` holding the close. `area` series may carry `base`,
  * the bottom of the fill at each point, which is zero when it is absent.
- * `scatter3d` and `line3d` series carry `z`. Every helper here keeps these
- * columns in step when present.
+ * `scatter3d` and `line3d` series carry `z`. `gantt` series carry `xEnd`,
+ * where each bar ends, with `x` where it starts and `y` its row. Every helper
+ * here keeps these columns in step when present.
  */
 export interface SeriesData {
   x: Float64Array;
   y: Float64Array;
   z?: Float64Array;
+  xEnd?: Float64Array;
   open?: Float64Array;
   high?: Float64Array;
   low?: Float64Array;
@@ -99,6 +119,14 @@ export type OhlcSeriesData = SeriesData & {
 
 /** {@link SeriesData} with the `z` column of a 3D series. */
 export type SeriesData3D = SeriesData & { z: Float64Array };
+
+/** {@link SeriesData} with the `xEnd` column of a `gantt` series. */
+export type GanttSeriesData = SeriesData & { xEnd: Float64Array };
+
+/** True if `data` carries where each bar ends, as a `gantt` series does. */
+export function isGanttSeriesData(data: SeriesData): data is GanttSeriesData {
+  return data.xEnd != null;
+}
 
 /** True if `data` carries z values. */
 export function isSeriesData3D(data: SeriesData): data is SeriesData3D {
@@ -166,6 +194,18 @@ export interface SeriesStyle {
    * `areaFillOpacity`.
    */
   fill?: PlotFill;
+  /**
+   * Labels each bar of a `gantt` series with the name of its row, from the y
+   * axis' formatter, beside the bar's end, while rows are tall enough for
+   * text. Suits one bar per row, such as the tasks of a schedule.
+   */
+  barLabels?: boolean;
+  /**
+   * Height of a `gantt` series' bars, as a fraction of a row, such as thin
+   * bars for the summaries of a schedule. Defaults to the theme's
+   * `ganttBarHeight`.
+   */
+  barHeight?: number;
 }
 
 /** Describes a single series without providing any of its data. */
@@ -248,11 +288,16 @@ export interface AxisTick {
  * Picks the ticks for an axis showing `[min, max]`, aiming for about
  * `targetCount` of them. Lets a source label an axis in its own units, such as
  * timestamps.
+ *
+ * `maxCount`, when given, is the most ticks whose labels fit along the axis
+ * without overlapping, for axes that label densely, such as one label per
+ * category. Most generators ignore it.
  */
 export type AxisTickGenerator = (
   min: number,
   max: number,
-  targetCount: number
+  targetCount: number,
+  maxCount?: number
 ) => AxisTick[];
 
 /**
@@ -275,6 +320,13 @@ export interface PlotShape {
   bounds?: Bounds;
   /** Axes besides the primary x and y, for series to name. 2D plots only. */
   axes?: PlotAxis[];
+  /**
+   * Where a 2D plot starts, in data units on the primary axes, in place of
+   * all of the data, such as the first rows of a long schedule. Applied the
+   * first time a shape has one, unless the user has already moved the plot,
+   * so a source can send it once it knows its bounds.
+   */
+  initialViewport?: Bounds;
   /** Edge the primary x axis is drawn along. Defaults to `bottom`. */
   xAxisSide?: 'bottom' | 'top';
   /** Edge the primary y axis is drawn along. Defaults to `left`. */
@@ -355,6 +407,16 @@ export function createSeriesData3D(capacity = 0): SeriesData3D {
   };
 }
 
+/** Creates an empty {@link GanttSeriesData} with the given capacity. */
+export function createGanttSeriesData(capacity = 0): GanttSeriesData {
+  return {
+    x: new Float64Array(capacity),
+    y: new Float64Array(capacity),
+    xEnd: new Float64Array(capacity),
+    length: 0,
+  };
+}
+
 /** Creates an empty series with the same columns as `data`. */
 export function createSeriesDataLike(
   data: SeriesData,
@@ -368,6 +430,9 @@ export function createSeriesDataLike(
   }
   if (data.z != null) {
     created.z = new Float64Array(capacity);
+  }
+  if (data.xEnd != null) {
+    created.xEnd = new Float64Array(capacity);
   }
   return created;
 }
@@ -392,6 +457,9 @@ export function copySeriesPoint(
   }
   if (target.z != null) {
     target.z[to] = source.z?.[from] ?? Number.NaN;
+  }
+  if (target.xEnd != null) {
+    target.xEnd[to] = source.xEnd?.[from] ?? Number.NaN;
   }
 }
 /* eslint-enable no-param-reassign */
@@ -455,6 +523,26 @@ export function ohlcSeriesDataFromArrays(
   return data;
 }
 
+/**
+ * Creates a {@link GanttSeriesData} from plain number arrays: each bar runs
+ * from `start` to `end` in the row at `row`.
+ */
+export function ganttSeriesDataFromArrays(
+  start: ArrayLike<number>,
+  end: ArrayLike<number>,
+  row: ArrayLike<number>
+): GanttSeriesData {
+  const length = Math.min(start.length, end.length, row.length);
+  const data = createGanttSeriesData(length);
+  for (let i = 0; i < length; i += 1) {
+    data.x[i] = start[i];
+    data.xEnd[i] = end[i];
+    data.y[i] = row[i];
+  }
+  data.length = length;
+  return data;
+}
+
 /** Returns a copy holding only the populated portion of `data`. */
 export function copySeriesData(data: SeriesData): SeriesData {
   const copy = createSeriesDataLike(data, data.length);
@@ -470,6 +558,9 @@ export function copySeriesData(data: SeriesData): SeriesData {
   }
   if (data.z != null && copy.z != null) {
     copy.z.set(data.z.subarray(0, data.length));
+  }
+  if (data.xEnd != null && copy.xEnd != null) {
+    copy.xEnd.set(data.xEnd.subarray(0, data.length));
   }
   copy.length = data.length;
   return copy;
@@ -513,6 +604,9 @@ export function ensureSeriesCapacity(
   if (data.z != null) {
     data.z = grow(data.z);
   }
+  if (data.xEnd != null) {
+    data.xEnd = grow(data.xEnd);
+  }
   return data;
 }
 
@@ -544,6 +638,9 @@ export function trimSeriesData(data: SeriesData, count: number): SeriesData {
   }
   if (data.z != null) {
     data.z = data.z.subarray(removed);
+  }
+  if (data.xEnd != null) {
+    data.xEnd = data.xEnd.subarray(removed);
   }
   data.length -= removed;
   return data;
@@ -582,6 +679,7 @@ export function appendSeriesData(
   }
   copy(target.base, source.base, 0);
   copy(target.z, source.z, Number.NaN);
+  copy(target.xEnd, source.xEnd, Number.NaN);
   target.length += count;
   return target;
 }
@@ -590,9 +688,10 @@ export function appendSeriesData(
 /**
  * Computes the bounds of the populated portion of a {@link SeriesData}. Bars
  * span from their low to their high, and areas from their base, so those are
- * included when present. Pass the series `type` to include the zero an `area`
- * without a base is filled down to. Data with a `z` column has its z range
- * too, from the points whose x, y, and z are all finite.
+ * included when present. Gantt bars span from `x` to `xEnd`, and half a row
+ * either side of their row. Pass the series `type` to include the zero an
+ * `area` without a base is filled down to. Data with a `z` column has its z
+ * range too, from the points whose x, y, and z are all finite.
  */
 export function getSeriesBounds(
   data: SeriesData,
@@ -607,7 +706,7 @@ export function getSeriesBounds(
   let yMax = -Infinity;
   let zMin = Infinity;
   let zMax = -Infinity;
-  const { high, low, base, z } = data;
+  const { high, low, base, z, xEnd } = data;
   for (let i = 0; i < data.length; i += 1) {
     const xValue = data.x[i];
     const yValue = data.y[i];
@@ -634,6 +733,10 @@ export function getSeriesBounds(
         yMin = Math.min(yMin, base[i]);
         yMax = Math.max(yMax, base[i]);
       }
+      if (xEnd != null && Number.isFinite(xEnd[i])) {
+        xMin = Math.min(xMin, xEnd[i]);
+        xMax = Math.max(xMax, xEnd[i]);
+      }
     }
   }
   if (!Number.isFinite(xMin)) {
@@ -642,6 +745,10 @@ export function getSeriesBounds(
   if (type === 'area' && base == null) {
     yMin = Math.min(yMin, 0);
     yMax = Math.max(yMax, 0);
+  }
+  if (xEnd != null || type === 'gantt') {
+    yMin -= GANTT_ROW_HALF_HEIGHT;
+    yMax += GANTT_ROW_HALF_HEIGHT;
   }
   return z != null
     ? { xMin, xMax, yMin, yMax, zMin, zMax }

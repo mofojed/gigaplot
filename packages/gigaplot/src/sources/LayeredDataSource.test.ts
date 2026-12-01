@@ -165,3 +165,22 @@ it('closes every layer and stops listening to them', () => {
   expect(close).toHaveBeenCalled();
   expect(onData).not.toHaveBeenCalled();
 });
+
+it('starts where its first layer on the primary axes starts', async () => {
+  const twin = makeSource('t', [1, 2]);
+  const main = makeSource('m', [3, 4]);
+  const layered = new LayeredDataSource([
+    { source: twin, yAxis: 'right' },
+    { source: main },
+  ]);
+  const shapes: PlotShape[] = [];
+  layered.addEventListener('shapechanged', ({ shape }) => shapes.push(shape));
+
+  twin.pushShape({ initialViewport: { xMin: 0, xMax: 1, yMin: 0, yMax: 1 } });
+  main.pushShape({ initialViewport: { xMin: 2, xMax: 3, yMin: 2, yMax: 3 } });
+
+  expect(shapes.map(shape => shape.initialViewport)).toEqual([
+    undefined,
+    { xMin: 2, xMax: 3, yMin: 2, yMax: 3 },
+  ]);
+});

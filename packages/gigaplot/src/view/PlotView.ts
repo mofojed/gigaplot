@@ -42,6 +42,7 @@ import {
 } from '../theme/PlotTheme';
 import { observeThemeChanges } from '../theme/observeThemeChanges';
 import { AxisPainter, type PlotArea } from './AxisPainter';
+import { BarLabelPainter } from './BarLabelPainter';
 import { HoverPainter } from './HoverPainter';
 import { LegendPainter, type PlotLegendPosition } from './LegendPainter';
 import {
@@ -65,6 +66,8 @@ const log = Log.module('PlotView');
 
 const DEFAULT_VIEWPORT: Bounds = { xMin: 0, xMax: 1, yMin: 0, yMax: 1 };
 const ZOOM_STEP = 1.1;
+/** Pixels scrolled per line, for wheel events that count lines. */
+const WHEEL_LINE_PIXELS = 16;
 /** Space between the widest y tick label and the left edge, in pixels. */
 const Y_TICK_LABEL_EDGE_GAP = 4;
 /** The left margin grows in steps of this many pixels to fit y tick labels. */
@@ -121,6 +124,21 @@ export interface PlotViewOptions {
   /** Enables wheel zoom, drag pan, and double click reset. Defaults to true. */
   interactive?: boolean;
   /**
+   * What the mouse wheel does. `zoom`, the default, zooms about the cursor.
+   * `pan` scrolls the plot instead, down and across as a trackpad or wheel
+   * moves, and across with shift held, as a long schedule or document
+   * scrolls; it zooms with ctrl or cmd held, which is also how browsers report
+   * a trackpad pinch.
+   */
+  wheel?: PlotWheelBehavior;
+  /**
+   * The region to show first, in data units, in place of the whole of the
+   * data, such as the first rows of a long schedule. The plot starts pinned
+   * there, as if zoomed, so double clicking still shows everything. Takes
+   * precedence over the shape's `initialViewport`.
+   */
+  initialViewport?: Bounds;
+  /**
    * While zooming in past the resolution a downsampled series was loaded at,
    * draws it like its last frame scaled up as an image: blocky but in place,
    * so nothing jumps. Finer data fills in over it as it arrives, while the
@@ -148,6 +166,9 @@ export interface PlotViewOptions {
   /** The y axis' scale, in place of the shape's `yScale`, such as a log scale. */
   yScale?: PlotScale;
 }
+
+/** What the mouse wheel does: zoom about the cursor, or scroll the plot. */
+export type PlotWheelBehavior = 'zoom' | 'pan';
 
 /** A legend beside the plot never takes more than this share of its width. */
 const MAX_LEGEND_WIDTH_FRACTION = 0.4;
@@ -209,6 +230,7 @@ function hoverToData(
       return {
         ...point,
         x: x.fromPlot(point.x),
+        ...(point.xEnd != null ? { xEnd: x.fromPlot(point.xEnd) } : {}),
         y: y.fromPlot(point.y),
         value: toY(point.value),
         open: toY(point.open),
@@ -295,6 +317,10 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private dataCanvas: HTMLCanvasElement;
 
   private axisPainter: AxisPainter;
+
+  private labelsCanvas: HTMLCanvasElement;
+
+  private barLabelPainter: BarLabelPainter;
 
   private legendCanvas: HTMLCanvasElement;
 
@@ -389,6 +415,9 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   /** True once the user has zoomed or panned, which stops viewport following. */
   private isViewportPinned = false;
 
+  /** Whether an initial viewport has been shown, which happens only once. */
+  private isInitialViewportApplied = false;
+
   private resizeObserver: ResizeObserver | undefined;
 
   private abortController: AbortController | undefined;
@@ -428,6 +457,15 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.dataCanvas.setAttribute('data-dh-plot-layer', 'data');
     this.dataCanvas.style.position = 'absolute';
 
+    // Labels sit just above the data, and under the legend
+    this.labelsCanvas = document.createElement('canvas');
+    this.labelsCanvas.setAttribute('data-dh-plot-layer', 'labels');
+    this.labelsCanvas.style.position = 'absolute';
+    this.labelsCanvas.style.inset = '0';
+    this.labelsCanvas.style.width = '100%';
+    this.labelsCanvas.style.height = '100%';
+    this.labelsCanvas.style.pointerEvents = 'none';
+
     // Above the data so series never cover the legend
     this.legendCanvas = document.createElement('canvas');
     this.legendCanvas.setAttribute('data-dh-plot-layer', 'legend');
@@ -447,10 +485,12 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
 
     this.container.appendChild(this.axesCanvas);
     this.container.appendChild(this.dataCanvas);
+    this.container.appendChild(this.labelsCanvas);
     this.container.appendChild(this.legendCanvas);
     this.container.appendChild(this.hoverCanvas);
 
     this.axisPainter = new AxisPainter(this.axesCanvas);
+    this.barLabelPainter = new BarLabelPainter(this.labelsCanvas);
     this.legendPainter = new LegendPainter(this.legendCanvas);
     this.legendPosition = options.legendPosition ?? 'overlay';
     this.hoverPainter = new HoverPainter(this.hoverCanvas);
@@ -537,6 +577,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     // The shape may have changed while the renderer was resolving
     const { shape } = this;
     this.updateHomeViewport();
+    this.applyInitialViewport();
     if (!this.isViewportPinned) {
       this.viewport = this.homeViewport;
     }
@@ -896,6 +937,30 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
    *
    * @returns True if the scales changed
    */
+  /**
+   * Moves to the initial viewport, the options' or else the shape's, the
+   * first time there is one, unless the user has already moved the plot. It
+   * pins the viewport there, as if zoomed.
+   *
+   * @returns True if the viewport moved
+   */
+  private applyInitialViewport(): boolean {
+    if (this.isInitialViewportApplied || this.isViewportPinned) {
+      return false;
+    }
+    const initial =
+      this.options.initialViewport ?? this.dataShape.initialViewport;
+    const viewport =
+      initial != null ? toPlotBounds(initial, this.scales) : undefined;
+    if (viewport == null) {
+      return false;
+    }
+    this.isInitialViewportApplied = true;
+    this.isViewportPinned = true;
+    this.viewport = viewport;
+    return true;
+  }
+
   private setDataShape(sourceShape: PlotShape): boolean {
     const shape = normalizeShapeAxes(sourceShape);
     const scales = this.resolveScales(shape);
@@ -1080,6 +1145,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.axesCanvas.style.width = `${width}px`;
     this.axesCanvas.style.height = `${height}px`;
     this.axisPainter.resize(width, height, ratio);
+    this.barLabelPainter.resize(width, height, ratio);
     this.legendPainter.resize(width, height, ratio);
     this.hoverPainter.resize(width, height, ratio);
     this.invalidateHover();
@@ -1259,6 +1325,17 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     );
     const isFading = this.updateSeriesResolutions(now);
     this.renderer?.render();
+    const { renderer } = this;
+    this.barLabelPainter.paint({
+      width: this.width,
+      height: this.height,
+      area: this.getPlotArea(),
+      viewport: this.viewport,
+      seriesViewports: this.getSeriesViewports(),
+      shape: this.shape,
+      theme: this.theme,
+      getSeriesData: id => renderer?.getSeriesData?.(id),
+    });
     this.emit('frame', {});
     if (isFading || this.isPendingOverlayAnimating(now)) {
       this.invalidate();
@@ -1674,10 +1751,12 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private handleShapeChanged({ shape }: { shape: PlotShape }): void {
     const previousArea = this.getPlotArea();
     if (this.setDataShape(shape)) {
+      this.applyInitialViewport();
       this.emit('shapechanged', { shape });
       this.handleRescale();
       return;
     }
+    const isInitialViewport = this.applyInitialViewport();
     this.renderer?.setShape(this.shape);
     // Axis titles and a legend beside the plot change the space around the data
     this.layoutIfAreaChanged(previousArea);
@@ -1698,8 +1777,11 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     }
     // Series may have moved to other axes, or their axes may have moved
     this.pushViewport();
-    if (isLinked) {
+    if (isLinked || isInitialViewport) {
       this.scheduleDataRequest();
+    }
+    if (isInitialViewport) {
+      this.emit('viewportchanged', { viewport: this.getViewport() });
     }
     this.emit('shapechanged', { shape });
     this.invalidate();
@@ -1749,6 +1831,29 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private handleWheel(event: WheelEvent): void {
     event.preventDefault();
     const area = this.getPlotArea();
+    if (this.options.wheel === 'pan' && !event.ctrlKey && !event.metaKey) {
+      let scale = 1;
+      if (event.deltaMode === 1) {
+        scale = WHEEL_LINE_PIXELS;
+      } else if (event.deltaMode === 2) {
+        scale = area.height;
+      }
+      let deltaX = event.deltaX * scale;
+      let deltaY = event.deltaY * scale;
+      // A mouse wheel only scrolls down, so shift turns it sideways
+      if (event.shiftKey && deltaX === 0) {
+        deltaX = deltaY;
+        deltaY = 0;
+      }
+      // Scrolling down shows what is below, as dragging up does
+      this.setPlotViewport(
+        panBounds(this.viewport, -deltaX, -deltaY, {
+          width: area.width,
+          height: area.height,
+        })
+      );
+      return;
+    }
     const rect = this.container.getBoundingClientRect();
     const anchorX = (event.clientX - rect.left - area.left) / area.width;
     const anchorY = 1 - (event.clientY - rect.top - area.top) / area.height;
@@ -1849,6 +1954,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.renderer = null;
     this.axesCanvas.remove();
     this.dataCanvas.remove();
+    this.labelsCanvas.remove();
     this.legendCanvas.remove();
     this.hoverCanvas.remove();
     this.removeAllListeners();

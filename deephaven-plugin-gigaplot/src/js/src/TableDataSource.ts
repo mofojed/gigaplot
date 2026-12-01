@@ -2,10 +2,14 @@ import type { dh as DhType } from "@deephaven/jsapi-types";
 import Log from "@deephaven/log";
 import {
   StaticDataSource,
+  createCategoryFormatter,
+  createCategoryTicks,
+  createGanttSeriesData,
   createOhlcSeriesData,
   createSeriesData,
   createPlotScale,
   createSeriesData3D,
+  ganttDownsampler,
   getSeriesBounds,
   identityDownsampler,
   is3DSeriesType,
@@ -15,11 +19,14 @@ import {
   type AxisTickGenerator,
   type AxisValueFormatter,
   type Bounds,
+  type GanttSeriesData,
   type PlotFill,
   type PlotScale,
   type PlotScaleSpec,
   type PlotSeriesType,
+  type PlotShape,
   type SeriesData,
+  type SeriesDescriptor,
   type SeriesStyle,
   type SeriesDataRequest,
   type SeriesDataResult,
@@ -50,6 +57,41 @@ const log = Log.module("deephaven-plugin-gigaplot.TableDataSource");
 /** Minimum time between viewport requests sent to the server. */
 const VIEWPORT_THROTTLE_MS = 100;
 
+/**
+ * The column of each gantt bar's row, numbered down from 0 at the top, in
+ * the plotted table and the rows table. Must match `_GANTT_ROW` in
+ * `gigaplot.py`.
+ */
+export const GANTT_ROW_COLUMN = "__GigaplotRow";
+
+/**
+ * The column of each gantt bar's series, numbered from 0, in the plotted
+ * table and the groups table. Must match `_GANTT_GROUP` in `gigaplot.py`.
+ */
+export const GANTT_GROUP_COLUMN = "__GigaplotGroup";
+
+/** Rows count down from the top, so the row at -i is category i. */
+const GANTT_ROW_OPTIONS = { reversed: true };
+
+/**
+ * The most rows whose labels are loaded at once. Zoomed out further, rows
+ * are too short to label, so the ones loaded stay and the rest are numbered.
+ */
+const MAX_LABEL_ROWS = 2000;
+
+/** Rows whose labels load before the plot has asked for a viewport. */
+const INITIAL_LABEL_ROWS = 200;
+
+/** The bars of a gantt table as read, before they are split into series. */
+interface GanttBars {
+  starts: Float64Array;
+  ends: Float64Array;
+  rows: Float64Array;
+  /** The series number of each bar. */
+  groups: Float64Array;
+  size: number;
+}
+
 export interface TableDataSourceOptions {
   x: string;
   /** Columns of `line`, `scatter`, and `area` series, one series each. */
@@ -68,6 +110,40 @@ export interface TableDataSourceOptions {
    * `y` by index, so both have the same length.
    */
   z?: readonly string[] | null;
+  /**
+   * Where each bar of a `gantt` plot ends. `x` is where it starts, and its
+   * row is numbered in {@link GANTT_ROW_COLUMN}, which `y` names.
+   */
+  xEnd?: string | null;
+  /**
+   * The column of a `gantt` plot's categories, which labels its rows, in
+   * the table `setRowsTable` takes. Defaults the y axis title.
+   */
+  category?: string | null;
+  /**
+   * The column splitting a `gantt` plot's bars into series, in the table
+   * `setGroupsTable` takes. The plotted table numbers each bar's series in
+   * {@link GANTT_GROUP_COLUMN}. Without it, every bar is one series.
+   */
+  by?: string | null;
+  /** Labels each `gantt` bar with its row's name, beside its end. */
+  barLabels?: boolean | null;
+  /** Height of `gantt` bars as a fraction of a row. Defaults to the theme's. */
+  barHeight?: number | null;
+  /** Height of the bars of each `gantt` series, by its value of `by`. */
+  barHeights?: Readonly<Record<string, number>> | null;
+  /** CSS color of each `gantt` series, by its value of `by`. */
+  colorMap?: Readonly<Record<string, string>> | null;
+  /**
+   * Starts a `gantt` plot on this many of its first rows, rather than all of
+   * them, with a row of room above for the legend.
+   */
+  visibleRows?: number | null;
+  /**
+   * Starts a `gantt` plot on this much of x from its earliest start, in plot
+   * units: nanoseconds for an Instant column.
+   */
+  visibleSpan?: number | null;
   type: PlotSeriesType;
   /**
    * For `area` series, whose `y` columns already hold running totals: each
@@ -161,6 +237,12 @@ function closeSubscription({
  * points, and `[open, high, low, close]` for bars.
  */
 function getSeriesColumns(options: TableDataSourceOptions): string[][] {
+  if (options.type === "gantt") {
+    if (options.xEnd == null) {
+      throw new Error("A gantt plot needs an xEnd column");
+    }
+    return [[options.xEnd, options.y?.[0] ?? GANTT_ROW_COLUMN]];
+  }
   if (is3DSeriesType(options.type)) {
     const y = options.y ?? [];
     const z = options.z ?? [];
@@ -219,8 +301,25 @@ function getSeriesStyle(
   type: PlotSeriesType,
   index: number,
   options: TableDataSourceOptions,
+  /** A gantt series' value of `by`, which can pick its color and height. */
+  group?: string,
 ): SeriesStyle | undefined {
   const style: SeriesStyle = {};
+  if (type === "gantt") {
+    if (options.barLabels === true) {
+      style.barLabels = true;
+    }
+    const barHeight =
+      (group != null ? options.barHeights?.[group] : undefined) ??
+      options.barHeight;
+    if (barHeight != null) {
+      style.barHeight = barHeight;
+    }
+    const groupColor = group != null ? options.colorMap?.[group] : undefined;
+    if (groupColor != null) {
+      style.color = groupColor;
+    }
+  }
   const fill = options.fill?.[index];
   if (fill != null) {
     style.fill = fill;
@@ -242,6 +341,9 @@ function getSeriesStyle(
 function getDownsampler(type: PlotSeriesType) {
   if (isOhlcSeriesType(type)) {
     return ohlcDownsampler;
+  }
+  if (type === "gantt") {
+    return ganttDownsampler;
   }
   return type === "scatter" ? identityDownsampler : minMaxDownsampler;
 }
@@ -289,6 +391,9 @@ export class TableDataSource extends StaticDataSource {
 
   private ranges: TableDataSourceOptions["ranges"];
 
+  /** What styles each series, kept for gantt series added later. */
+  private styleOptions: TableDataSourceOptions;
+
   private xScaleSpec: PlotScaleSpec | undefined;
 
   /** The x scale built, and the Instant origin it was built for, if any. */
@@ -305,6 +410,61 @@ export class TableDataSource extends StaticDataSource {
   private pending: TableSubscription | null = null;
 
   private boundsSubscription: TableSubscription | null = null;
+
+  /**
+   * The categories of a gantt plot's rows, subscribed to only around the
+   * rows in view, since a schedule can have millions.
+   */
+  private rowsViewport: {
+    table: DhType.Table;
+    subscription: DhType.TableViewportSubscription;
+    columns: DhType.Column[];
+    removeListener: () => void;
+    /** Positions requested, which is row 0 down to row -last. */
+    first: number;
+    last: number;
+  } | null = null;
+
+  /** The gantt plot's series, by their value of `by`. */
+  private groupsSubscription: TableSubscription | null = null;
+
+  /** A gantt plot's category column, which labels its rows. */
+  private category: string | undefined;
+
+  /** The column of a gantt plot's series, if it is split into several. */
+  private by: string | undefined;
+
+  /**
+   * The name of the category in each row loaded, by its number down from
+   * the top. Rows not loaded are numbered.
+   */
+  private rowLabels = new Map<number, string>();
+
+  private getRowLabel = (index: number): string | undefined => {
+    // The bounds reach half a row past the last row, at -index
+    const lastIndex =
+      this.ganttBounds != null ? -this.ganttBounds.yMin - 0.5 : Infinity;
+    if (index < 0 || index > lastIndex) {
+      return undefined;
+    }
+    return this.rowLabels.get(index) ?? `Row ${(index + 1).toLocaleString()}`;
+  };
+
+  private rowTicks = createCategoryTicks(this.getRowLabel, GANTT_ROW_OPTIONS);
+
+  private rowFormatter = createCategoryFormatter(
+    this.getRowLabel,
+    GANTT_ROW_OPTIONS,
+  );
+
+  /** Each series' descriptor index, by its number in {@link GANTT_GROUP_COLUMN}. */
+  private groupIndexes = new Map<number, number>();
+
+  /** The latest gantt bars, kept to split again when the series change. */
+  private ganttBars: GanttBars | undefined;
+
+  /** Bounds of every series of a gantt plot, which share one bounds row. */
+  private ganttBounds: Bounds | undefined;
 
   private hasBounds = false;
 
@@ -343,17 +503,20 @@ export class TableDataSource extends StaticDataSource {
     const sharedZ = is3D ? getSharedColumn(seriesColumns, 1) : undefined;
     // Series sharing a z column are told apart by y instead
     const zNameShared = seriesColumns.length > 1 ? sharedZ : undefined;
+    const isGantt = options.type === "gantt";
     const {
       x,
       type,
       stacked = false,
       title,
       xAxisLabel = x,
-      yAxisLabel = !isOhlcSeriesType(type) && seriesColumns.length === 1
-        ? seriesColumns[0][0]
-        : is3D
-          ? getSharedColumn(seriesColumns, 0)
-          : undefined,
+      yAxisLabel = isGantt
+        ? (options.category ?? undefined)
+        : !isOhlcSeriesType(type) && seriesColumns.length === 1
+          ? seriesColumns[0][0]
+          : is3D
+            ? getSharedColumn(seriesColumns, 0)
+            : undefined,
       zAxisLabel = sharedZ,
       onViewportChange,
       onDownsamplingChange,
@@ -361,19 +524,26 @@ export class TableDataSource extends StaticDataSource {
     } = options;
     const isStacked = type === "area" && stacked;
     super(
-      seriesColumns.map((columns, i) => ({
-        // Columns can be shared between bar series, but not all four of them
-        id: columns.join("/"),
-        name: getSeriesName(type, columns, zNameShared),
-        type,
-        ...(isStacked ? { stacked: true } : {}),
-        style: getSeriesStyle(type, i, options),
-        data: isOhlcSeriesType(type)
-          ? createOhlcSeriesData()
-          : is3D
-            ? createSeriesData3D()
-            : createSeriesData(),
-      })),
+      // A gantt plot split into series learns them from its groups table
+      (isGantt && options.by != null ? [] : seriesColumns).map(
+        (columns, i) => ({
+          // Columns can be shared between bar series, but not all four of them
+          id: columns.join("/"),
+          name: isGantt
+            ? (options.category ?? columns[0])
+            : getSeriesName(type, columns, zNameShared),
+          type,
+          ...(isStacked ? { stacked: true } : {}),
+          style: getSeriesStyle(type, i, options),
+          data: isOhlcSeriesType(type)
+            ? createOhlcSeriesData()
+            : is3D
+              ? createSeriesData3D()
+              : isGantt
+                ? createGanttSeriesData()
+                : createSeriesData(),
+        }),
+      ),
       {
         title,
         xAxisLabel: xAxisLabel === "" ? undefined : xAxisLabel,
@@ -383,6 +553,7 @@ export class TableDataSource extends StaticDataSource {
       },
     );
     this.ranges = options.ranges;
+    this.styleOptions = options;
     this.xScaleSpec = options.xScale ?? undefined;
     if (options.yScale != null) {
       this.options.yScale = createPlotScale(options.yScale);
@@ -390,7 +561,15 @@ export class TableDataSource extends StaticDataSource {
     this.dh = dh;
     this.x = x;
     this.seriesColumns = seriesColumns;
-    this.columnNames = Array.from(new Set([x, ...seriesColumns.flat()]));
+    this.category = options.category ?? undefined;
+    this.by = isGantt ? (options.by ?? undefined) : undefined;
+    this.columnNames = Array.from(
+      new Set([
+        x,
+        ...seriesColumns.flat(),
+        ...(this.by != null ? [GANTT_GROUP_COLUMN] : []),
+      ]),
+    );
     this.type = type;
     this.isStacked = isStacked;
     this.onViewportChange = onViewportChange;
@@ -399,6 +578,41 @@ export class TableDataSource extends StaticDataSource {
     this.xInstants = options.xInstants ?? new InstantAxis();
     this.yInstants = options.yInstants ?? new InstantAxis();
     this.isYInstant = seriesColumns.map(() => false);
+    if (isGantt) {
+      this.updateAxisTicks();
+    }
+  }
+
+  private get isGantt(): boolean {
+    return this.type === "gantt";
+  }
+
+  /**
+   * The shape, which starts a gantt plot on its first rows or the start of
+   * its span, if asked to, once its bounds are known.
+   */
+  protected buildShape(): PlotShape {
+    const shape = super.buildShape();
+    const { visibleRows, visibleSpan } = this.styleOptions;
+    const { bounds } = shape;
+    if (
+      !this.isGantt ||
+      bounds == null ||
+      (visibleRows == null && visibleSpan == null)
+    ) {
+      return shape;
+    }
+    // A row of room above the first, where the legend is drawn
+    const yMax = bounds.yMax + 1;
+    return {
+      ...shape,
+      initialViewport: {
+        xMin: bounds.xMin,
+        xMax: visibleSpan != null ? bounds.xMin + visibleSpan : bounds.xMax,
+        yMin: visibleRows != null ? yMax - visibleRows - 1 : bounds.yMin,
+        yMax,
+      },
+    };
   }
 
   /** The data's bounds, with any fixed ranges of a 3D plot in their place. */
@@ -480,7 +694,11 @@ export class TableDataSource extends StaticDataSource {
       this.yTimeFormatter = createTimeFormatter(yOrigin, formatter);
     }
     const xAxisTicks = this.isXInstant ? this.xTimeTicks : undefined;
-    const yAxisTicks = this.isYAxisInstant ? this.yTimeTicks : undefined;
+    const yAxisTicks = this.isGantt
+      ? this.rowTicks
+      : this.isYAxisInstant
+        ? this.yTimeTicks
+        : undefined;
     if (
       xAxisTicks === this.options.xAxisTicks &&
       yAxisTicks === this.options.yAxisTicks
@@ -493,9 +711,11 @@ export class TableDataSource extends StaticDataSource {
     this.options.xAxisFormatter = this.isXInstant
       ? this.xTimeFormatter
       : undefined;
-    this.options.yAxisFormatter = this.isYAxisInstant
-      ? this.yTimeFormatter
-      : undefined;
+    this.options.yAxisFormatter = this.isGantt
+      ? this.rowFormatter
+      : this.isYAxisInstant
+        ? this.yTimeFormatter
+        : undefined;
     return true;
   }
 
@@ -683,6 +903,28 @@ export class TableDataSource extends StaticDataSource {
     const xMin = readX(0);
     const xMax = readX(1);
 
+    if (this.isGantt) {
+      // Every series of a gantt plot shares the one bounds row
+      const bounds: Bounds = {
+        xMin,
+        xMax,
+        yMin: readY(2, 0),
+        yMax: readY(3, 0),
+      };
+      this.ganttBounds = Object.values(bounds).every(Number.isFinite)
+        ? bounds
+        : undefined;
+      this.descriptors.forEach((descriptor) => {
+        // eslint-disable-next-line no-param-reassign
+        descriptor.bounds = this.ganttBounds;
+      });
+      this.hasBounds = this.ganttBounds != null;
+      this.updateAxisTicks();
+      this.updateXScale();
+      this.fireShapeChanged(this.buildShape());
+      return;
+    }
+
     let hasBounds = false;
     for (let i = 0; i < this.descriptors.length; i += 1) {
       const bounds: Bounds = {
@@ -708,6 +950,10 @@ export class TableDataSource extends StaticDataSource {
     data: DhType.SubscriptionTableData,
     columns: DhType.Column[],
   ): void {
+    if (this.isGantt) {
+      this.onGanttUpdate(data, columns);
+      return;
+    }
     const byName = new Map(columns.map((column) => [column.name, column]));
     const getColumn = (name: string) => byName.get(name) as DhType.Column;
     const xColumn = getColumn(this.x);
@@ -779,9 +1025,266 @@ export class TableDataSource extends StaticDataSource {
     this.fireDataChanged(deltas);
   }
 
+  /**
+   * Reads the bars of a gantt table: where each starts and ends, its row,
+   * and its series, then splits them into series.
+   *
+   * @param columns The columns of {@link columnNames}, in the same order
+   */
+  private onGanttUpdate(
+    data: DhType.SubscriptionTableData,
+    columns: DhType.Column[],
+  ): void {
+    const byName = new Map(columns.map((column) => [column.name, column]));
+    const getColumn = (name: string) => byName.get(name) as DhType.Column;
+    const [endName, rowName] = this.seriesColumns[0];
+    const startColumn = getColumn(this.x);
+    const endColumn = getColumn(endName);
+    const rowColumn = getColumn(rowName);
+    const groupColumn =
+      this.by != null ? getColumn(GANTT_GROUP_COLUMN) : undefined;
+    this.setColumnTypes(startColumn, [rowColumn]);
+    const { size } = data.fullIndex;
+    const bars: GanttBars = {
+      starts: new Float64Array(size),
+      ends: new Float64Array(size),
+      rows: new Float64Array(size),
+      groups: new Float64Array(size),
+      size,
+    };
+    // Bounded by `size` for the same reason as in `onBoundsUpdate`
+    const iterator = data.fullIndex.iterator();
+    for (let i = 0; i < size; i += 1) {
+      const key = iterator.next().value;
+      bars.starts[i] = this.toPlotX(data.getData(key, startColumn));
+      // The end of each bar counts from the same origin as its start
+      bars.ends[i] = this.toPlotX(data.getData(key, endColumn));
+      bars.rows[i] = toNumber(data.getData(key, rowColumn));
+      bars.groups[i] =
+        groupColumn != null ? toNumber(data.getData(key, groupColumn)) : 0;
+    }
+    this.ganttBars = bars;
+    const isTicksChanged = this.updateAxisTicks();
+    const isScaleChanged = this.updateXScale();
+    this.splitGanttBars(isTicksChanged || isScaleChanged);
+  }
+
+  /** Splits the latest gantt bars into their series, replacing each. */
+  private splitGanttBars(isShapeChanged: boolean): void {
+    const bars = this.ganttBars;
+    if (bars == null) {
+      if (isShapeChanged) {
+        this.fireShapeChanged(this.buildShape());
+      }
+      return;
+    }
+    const { descriptors } = this;
+    const getIndex = (group: number): number | undefined =>
+      this.by != null ? this.groupIndexes.get(group) : 0;
+    const counts = descriptors.map(() => 0);
+    for (let i = 0; i < bars.size; i += 1) {
+      const index = getIndex(bars.groups[i]);
+      if (index != null) {
+        counts[index] += 1;
+      }
+    }
+    const split = counts.map((count) => createGanttSeriesData(count));
+    for (let i = 0; i < bars.size; i += 1) {
+      const index = getIndex(bars.groups[i]);
+      if (index != null) {
+        const series = split[index];
+        const at = series.length;
+        series.x[at] = bars.starts[i];
+        series.xEnd[at] = bars.ends[i];
+        series.y[at] = bars.rows[i];
+        series.length = at + 1;
+      }
+    }
+    const deltas: SeriesDelta[] = descriptors.map((descriptor, index) => {
+      const series: GanttSeriesData = split[index];
+      this.seriesData.set(descriptor.id, series);
+      if (!this.isServerDownsampled) {
+        // eslint-disable-next-line no-param-reassign
+        descriptor.bounds = getSeriesBounds(series, "gantt");
+      }
+      return { type: "replace", seriesId: descriptor.id, data: series };
+    });
+    if (!this.isServerDownsampled || isShapeChanged) {
+      this.fireShapeChanged(this.buildShape());
+    }
+    this.fireDataChanged(deltas);
+  }
+
+  /**
+   * Sets the table of a gantt plot's categories, as made by `_gantt_rows` in
+   * `gigaplot.py`: each with the number of its row, down from 0 at the top,
+   * in order. Only the rows around those in view are subscribed to, and the
+   * subscription follows the plot's viewport. Takes ownership of `table`.
+   */
+  setRowsTable(table: DhType.Table | null): void {
+    this.closeRowsViewport();
+    const { category } = this;
+    if (this.isClosed || category == null) {
+      table?.close();
+      return;
+    }
+    if (table == null) {
+      return;
+    }
+    const columns = [category, GANTT_ROW_COLUMN].map((name) =>
+      table.findColumn(name),
+    );
+    const subscription = table.setViewport(0, INITIAL_LABEL_ROWS, columns);
+    const removeListener = subscription.addEventListener<DhType.ViewportData>(
+      this.dh.Table.EVENT_UPDATED,
+      (event) => {
+        try {
+          this.onRowsUpdate(event.detail, columns);
+        } catch (e) {
+          log.error("Unable to read gantt rows", e);
+          this.fireError(e);
+        }
+      },
+    );
+    this.rowsViewport = {
+      table,
+      subscription,
+      columns,
+      removeListener,
+      first: 0,
+      last: INITIAL_LABEL_ROWS,
+    };
+  }
+
+  private onRowsUpdate(
+    data: DhType.ViewportData,
+    [labelColumn, rowColumn]: DhType.Column[],
+  ): void {
+    const labels = new Map<number, string>();
+    data.rows.forEach((row) => {
+      const index = -toNumber(row.get(rowColumn));
+      if (Number.isInteger(index) && index >= 0) {
+        labels.set(index, String(row.get(labelColumn) ?? ""));
+      }
+    });
+    this.rowLabels = labels;
+    // The ticks read the labels as they draw, so the axes only redraw
+    this.fireShapeChanged(this.buildShape());
+  }
+
+  /**
+   * Moves the rows subscription to the rows in view, plus as many again on
+   * each side, unless those are loaded already or are too many to label.
+   */
+  private followRows(viewport: Bounds): void {
+    const rows = this.rowsViewport;
+    if (rows == null) {
+      return;
+    }
+    const first = Math.max(0, Math.floor(-viewport.yMax));
+    const last = Math.max(first, Math.ceil(-viewport.yMin));
+    const count = last - first + 1;
+    if (
+      !Number.isFinite(count) ||
+      count > MAX_LABEL_ROWS ||
+      (first >= rows.first && last <= rows.last)
+    ) {
+      return;
+    }
+    rows.first = Math.max(0, first - count);
+    rows.last = last + count;
+    rows.subscription.setViewport(rows.first, rows.last, rows.columns);
+  }
+
+  private closeRowsViewport(): void {
+    const rows = this.rowsViewport;
+    if (rows != null) {
+      rows.removeListener();
+      rows.subscription.close();
+      rows.table.close();
+      this.rowsViewport = null;
+    }
+  }
+
+  /**
+   * Sets the table of a gantt plot's series, as made by `_gantt_groups` in
+   * `gigaplot.py`: each value of `by` with its number, from 0. Each value is
+   * a series, named after it. Takes ownership of `table`.
+   */
+  setGroupsTable(table: DhType.Table | null): void {
+    if (this.groupsSubscription != null) {
+      closeSubscription(this.groupsSubscription);
+      this.groupsSubscription = null;
+    }
+    const { by } = this;
+    if (this.isClosed || by == null) {
+      table?.close();
+      return;
+    }
+    if (table == null) {
+      return;
+    }
+    this.groupsSubscription = this.subscribe(
+      table,
+      [by, GANTT_GROUP_COLUMN],
+      (data, [nameColumn, groupColumn]) => {
+        const groups: { name: string; group: number }[] = [];
+        const iterator = data.fullIndex.iterator();
+        for (let i = 0; i < data.fullIndex.size; i += 1) {
+          const key = iterator.next().value;
+          groups.push({
+            name: String(data.getData(key, nameColumn) ?? ""),
+            group: toNumber(data.getData(key, groupColumn)),
+          });
+        }
+        groups.sort((a, b) => a.group - b.group);
+        this.setGroups(groups);
+      },
+    );
+  }
+
+  /** Makes a series of each group, keeping those already known. */
+  private setGroups(groups: readonly { name: string; group: number }[]): void {
+    const previous = new Map(
+      this.descriptors.map((descriptor) => [descriptor.id, descriptor]),
+    );
+    const descriptors: SeriesDescriptor[] = groups.map(({ name }, index) => {
+      // Ids are the values, which are distinct, so a series keeps its id
+      const id = name;
+      return (
+        previous.get(id) ?? {
+          id,
+          name,
+          type: "gantt",
+          style: getSeriesStyle("gantt", index, this.styleOptions, name),
+          bounds: this.ganttBounds,
+        }
+      );
+    });
+    const ids = new Set(descriptors.map((descriptor) => descriptor.id));
+    previous.forEach((_descriptor, id) => {
+      if (!ids.has(id)) {
+        this.seriesData.delete(id);
+      }
+    });
+    descriptors.forEach((descriptor) => {
+      if (!this.seriesData.has(descriptor.id)) {
+        this.seriesData.set(descriptor.id, createGanttSeriesData());
+      }
+    });
+    this.descriptors = descriptors;
+    this.groupIndexes = new Map(
+      groups.map(({ group }, index) => [group, index]),
+    );
+    this.splitGanttBars(true);
+  }
+
   async requestSeriesData(
     request: SeriesDataRequest,
   ): Promise<SeriesDataResult> {
+    if (this.isGantt) {
+      this.followRows(request.viewport);
+    }
     if (!this.isServerDownsampled) {
       return super.requestSeriesData(request);
     }
@@ -858,6 +1361,7 @@ export class TableDataSource extends StaticDataSource {
       this.current,
       this.pending,
       this.boundsSubscription,
+      this.groupsSubscription,
     ]) {
       if (subscription != null) {
         closeSubscription(subscription);
@@ -866,6 +1370,8 @@ export class TableDataSource extends StaticDataSource {
     this.current = null;
     this.pending = null;
     this.boundsSubscription = null;
+    this.groupsSubscription = null;
+    this.closeRowsViewport();
     this.updateIsDownsampling();
     super.close();
   }

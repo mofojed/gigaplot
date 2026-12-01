@@ -20,13 +20,21 @@ import {
   type BusinessCalendarOptions,
   type PlotDataSource,
   type PlotScale,
+  type Bounds,
   type PlotThemeOverrides,
+  type PlotWheelBehavior,
   type SeriesData,
 } from "gigaplot";
 import { CUBE_FACES } from "./cubeFaces";
+import {
+  SCHEDULE_INITIAL_VIEWPORT,
+  createConstructionSchedule,
+} from "./constructionSchedule";
+import { createProjectPlanSource } from "./projectPlan";
 import { GREAT_SCOTT_EXAMPLE } from "./greatScott";
 import { spiralArm } from "./samplers";
 import { generateCluster3D, generateHelix, generateLorenz } from "./samplers3d";
+import { ClusterJobsSource } from "./sources/ClusterJobsSource";
 import { LorenzSource } from "./sources/LorenzSource";
 import { MarketDataSource } from "./sources/MarketDataSource";
 import { RollingScatterSource } from "./sources/RollingScatterSource";
@@ -91,6 +99,10 @@ export interface PlotExample {
   plots3d?: (Plot3DExampleOptions | undefined)[];
   /** Scales for each plot, by index, in place of its source's. */
   plotScales?: PlotScaleOverrides[];
+  /** What the mouse wheel does in each plot. Defaults to zooming. */
+  wheel?: PlotWheelBehavior;
+  /** Where each plot starts, in data units, in place of all of its data. */
+  initialViewport?: Bounds;
   /** Creates the source of each plot. */
   createSource?: (index: number, options: ExampleOptions) => PlotDataSource;
   /**
@@ -209,6 +221,73 @@ const CLOCK_SCALE = createBusinessCalendarScale({
 });
 
 const LOG_SCALE = createLogScale(10);
+
+const MS_PER_MINUTE = 60_000;
+const MS_PER_HOUR = 60 * MS_PER_MINUTE;
+
+/** Clock time in UTC, labelled like a calendar. */
+const UTC_CLOCK_SCALE = createBusinessCalendarScale({
+  timeZone: "UTC",
+  sessions: [["00:00", "24:00"]],
+  businessDays: [0, 1, 2, 3, 4, 5, 6],
+});
+
+/**
+ * Two weeks of a 3,000 machine cluster's jobs, about a million of them, then
+ * ticking five minutes at a time.
+ */
+function createClusterJobsSource(): ClusterJobsSource {
+  return new ClusterJobsSource({
+    kinds: [
+      { id: "batch", name: "Batch" },
+      { id: "service", name: "Service" },
+      { id: "etl", name: "ETL" },
+      { id: "training", name: "Training" },
+    ],
+    pools: [
+      {
+        name: "batch",
+        machines: 1200,
+        kind: "batch",
+        meanJobMs: 22 * MS_PER_MINUTE,
+        meanGapMs: 5 * MS_PER_MINUTE,
+      },
+      {
+        name: "web",
+        machines: 800,
+        kind: "service",
+        meanJobMs: 30 * MS_PER_HOUR,
+        meanGapMs: 30 * MS_PER_MINUTE,
+      },
+      {
+        name: "etl",
+        machines: 400,
+        kind: "etl",
+        meanJobMs: 40 * MS_PER_MINUTE,
+        meanGapMs: 5 * MS_PER_MINUTE,
+        hours: [0, 6],
+      },
+      {
+        name: "gpu",
+        machines: 600,
+        kind: "training",
+        meanJobMs: 5 * MS_PER_HOUR,
+        meanGapMs: 20 * MS_PER_MINUTE,
+      },
+    ],
+    startMs: Date.parse("2026-03-02T00:00:00Z"),
+    historyMs: 14 * 24 * MS_PER_HOUR,
+    tickMs: 5 * MS_PER_MINUTE,
+    intervalMs: 100,
+    failureRate: 0.03,
+    mixRate: 0.08,
+    seed: 11,
+    title: "Cluster jobs",
+    xAxisLabel: "Time (UTC)",
+    yAxisLabel: "Machine",
+    xScale: UTC_CLOCK_SCALE,
+  });
+}
 
 /**
  * Investments compounding monthly for 50 years at different annual rates,
@@ -809,6 +888,38 @@ export const examples: PlotExample[] = [
         { title: "Candlestick", xAxisLabel: "Bar", yAxisLabel: "Price" },
       );
     },
+  },
+  {
+    id: "gantt",
+    name: "Gantt",
+    description:
+      "A project plan with a row per task and a series per phase, over a " +
+      "work week axis that leaves out weekends. Hover a bar for its dates.",
+    createSource: () => createProjectPlanSource(),
+  },
+  {
+    id: "gantt-schedule",
+    name: "Gantt (1M rows)",
+    description:
+      "A construction schedule a million rows long: level after level of a " +
+      "portfolio of buildings, each trade a summary over its tasks, one task " +
+      "per row, over working hours only. Scroll down through it, shift+scroll " +
+      "or drag to move in time, and ctrl+scroll or pinch to zoom. Double " +
+      "click to see all of it at once.",
+    wheel: "pan",
+    initialViewport: SCHEDULE_INITIAL_VIEWPORT,
+    createSource: () => createConstructionSchedule(1_000_000, 3),
+  },
+  {
+    id: "gantt-cluster",
+    name: "Gantt (1M jobs)",
+    description:
+      "Two weeks of a 3,000 machine cluster's schedule: about a million " +
+      "jobs, colored by kind, with failures in red. Zoomed out, each pixel " +
+      "row merges the jobs it covers; zoom in to see machines and jobs " +
+      "resolve. Start the stream to run the clock forward: running jobs grow " +
+      "in place and finished ones are appended.",
+    createSource: () => createClusterJobsSource(),
   },
   {
     id: "twin-axes",

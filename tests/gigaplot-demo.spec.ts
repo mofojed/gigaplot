@@ -197,6 +197,9 @@ const EXAMPLES = [
   "stacked-area",
   "ohlc",
   "candlestick",
+  "gantt",
+  "gantt-schedule",
+  "gantt-cluster",
   "downsample",
   "streaming",
   "scatter-3d",
@@ -264,6 +267,63 @@ test("streaming appends points over time", async ({ page }) => {
     .poll(async () => (await canvas.screenshot()).equals(before))
     .toBe(false);
   await page.getByTestId("toggle-streaming").click();
+});
+
+test("scrolls down a million row gantt schedule with the wheel", async ({
+  page,
+}) => {
+  await page.getByTestId("renderer-select").selectOption("canvas");
+  await page.getByTestId("example-gantt-schedule").click();
+  await expectReady(page);
+  await expectDrawn(page);
+
+  // The schedule starts on its first rows, so the axis lists the first level
+  const axes = page.locator(`${PLOT} canvas[data-dh-plot-layer=axes]`);
+  const labels = page.locator(`${PLOT} canvas[data-dh-plot-layer=labels]`);
+  const axesBefore = await axes.screenshot();
+  const labelsBefore = await labels.screenshot();
+
+  await hoverPlotCenter(page);
+  for (let i = 0; i < 10; i += 1) {
+    await page.mouse.wheel(0, 120);
+  }
+  await expectReady(page);
+
+  // Scrolling moves down the rows without zooming, so the bars and their
+  // labels change, and rows are still tall enough to label
+  expect((await axes.screenshot()).equals(axesBefore)).toBe(false);
+  expect((await labels.screenshot()).equals(labelsBefore)).toBe(false);
+  const labelInk = await labels.evaluate((canvas: HTMLCanvasElement) => {
+    const context = canvas.getContext("2d");
+    const data = context?.getImageData(0, 0, canvas.width, canvas.height).data;
+    return data?.some((value, i) => i % 4 === 3 && value > 0) ?? false;
+  });
+  expect(labelInk).toBe(true);
+  await expectDrawn(page);
+  await expect(page.getByTestId("plot-error")).toHaveCount(0);
+});
+
+test("ticks a million job gantt chart, growing running jobs", async ({
+  page,
+}) => {
+  await page.getByTestId("renderer-select").selectOption("canvas");
+  await page.getByTestId("example-gantt-cluster").click();
+  await expectReady(page);
+
+  // Compared once stopped, since screenshots wait for a frame and a
+  // frame of this many bars is slow to draw in a headless browser
+  const canvas = page.locator(DATA_CANVAS);
+  const before = await canvas.screenshot();
+
+  await page.getByTestId("toggle-streaming").click();
+  await expect(page.getByTestId("toggle-streaming")).toHaveText("Stop stream");
+  await page.waitForTimeout(1000);
+  await page.getByTestId("toggle-streaming").click();
+  await expectReady(page);
+  await expect
+    .poll(async () => (await canvas.screenshot()).equals(before))
+    .toBe(false);
+  await expect(page.getByTestId("plot-error")).toHaveCount(0);
 });
 
 test("streams six plots on a rotating cube", async ({ page }) => {
@@ -482,6 +542,20 @@ test.describe("hover", () => {
     await page.getByTestId("example-ohlc").click();
     await expectReady(page);
     await hoverDataAt(page, 0.5, 0.95);
+    await expect.poll(() => getHoverInkFraction(page)).toBeGreaterThan(0.002);
+  });
+
+  test("only shows a gantt tooltip over a bar", async ({ page }) => {
+    await page.getByTestId("example-gantt").click();
+    await expectReady(page);
+    // The project plan's last tasks are at the bottom right, so the top
+    // right is empty
+    await hoverDataAt(page, 0.95, 0.05);
+    await page.waitForTimeout(200);
+    expect(await getHoverInkFraction(page)).toBe(0);
+
+    // The Renderer task, partway down and across
+    await hoverDataAt(page, 0.49, 0.46);
     await expect.poll(() => getHoverInkFraction(page)).toBeGreaterThan(0.002);
   });
 

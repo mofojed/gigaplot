@@ -3,6 +3,7 @@ import {
   boundsEqual,
   createSeriesData,
   ensureSeriesCapacity,
+  ganttSeriesDataFromArrays,
   getSeriesBounds,
   ohlcSeriesDataFromArrays,
   padBounds,
@@ -169,5 +170,29 @@ describe('trimSeriesData', () => {
     expect(data.length).toBe(2);
     trimSeriesData(data, 10);
     expect(data.length).toBe(0);
+  });
+});
+
+describe('gantt series data', () => {
+  it('keeps where each bar ends in step through appends and trims', () => {
+    const data = ganttSeriesDataFromArrays([0, 5], [3, 9], [0, 1]);
+    appendSeriesData(data, ganttSeriesDataFromArrays([10], [12], [2]));
+    trimSeriesData(data, 1);
+
+    expect(data.length).toBe(2);
+    expect(Array.from(data.x.subarray(0, 2))).toEqual([5, 10]);
+    expect(Array.from(data.xEnd?.subarray(0, 2) ?? [])).toEqual([9, 12]);
+    expect(Array.from(data.y.subarray(0, 2))).toEqual([1, 2]);
+  });
+
+  it('is bounded by where bars end, and half a row past the rows', () => {
+    const data = ganttSeriesDataFromArrays([4, 2], [10, 3], [0, 3]);
+
+    expect(getSeriesBounds(data, 'gantt')).toEqual({
+      xMin: 2,
+      xMax: 10,
+      yMin: -0.5,
+      yMax: 3.5,
+    });
   });
 });

@@ -61,7 +61,7 @@ a cold page. Any fix in this area must hold for every order.
 - Instant columns are plotted as nanoseconds since a per axis origin. The
   server subtracts the origin as a `long` before converting to `double`. Keep
   that order, or values lose nanosecond precision.
-- `line`, `scatter`, `area`, `ohlc`, and `candlestick` in `gigaplot.py` return a
+- `line`, `scatter`, `area`, `ohlc`, `candlestick`, and `gantt` in `gigaplot.py` return a
   `Plot` of one `_Layer`, and `layer` merges `Plot`s into one. `Plot` is a
   `FunctionElement` that resolves its axes when it is made, in
   `_resolve_plot`, so mistakes raise at the call, and renders `_layered`,
@@ -74,6 +74,21 @@ a cold page. Any fix in this area must hold for every order.
   flattened as `[open0, high0, low0, close0, open1, ...]`. Bounds for bars come
   from `ohlc_bounds`, as the lowest low and highest high per series, in the
   same `YMin{i}`/`YMax{i}` layout `TableDataSource` reads for lines.
+- `gantt` plots send `x` (start), `xEnd`, and `y: ["__GigaplotRow"]`. Rows
+  and series are numbered on the server by `_gantt_rows` and `_gantt_groups`
+  (`select_distinct` then `update_by(cum_sum)`, never `ii`, which a ticking
+  table cannot use) and natural joined onto the table. Rows count down from 0,
+  so the first category is on top. The `rows` and `groups` tables are sent
+  with the layer, and `TableDataSource` subscribes to them for row labels and
+  series, which arrive at any time relative to the data, so bars are kept and
+  split again when the series change. Bounds come from `gantt_bounds` as one
+  `YMin0`/`YMax0` row shared by every series. The column names must match
+  `GANTT_ROW_COLUMN` and `GANTT_GROUP_COLUMN` in `TableDataSource.ts`. The
+  rows table can hold millions of labels, so it is a viewport subscription
+  (`table.setViewport`) that follows the rows in view, never a full one;
+  rows outside it are labelled "Row N". `visible_rows` and `visible_span`
+  reach the plot as the shape's `initialViewport`, built once the bounds are
+  known, since an Instant axis has no origin before then.
 - `scatter3d` and `line3d` render no component: `_plot_3d` returns the
   element directly with the whole table, no `bounds`, and no
   `on_viewport_change`, since 3D data is never downsampled. They send `z`

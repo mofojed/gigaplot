@@ -1,9 +1,11 @@
 import {
   copySeriesData,
   createSeriesData,
+  isGanttSeriesData,
   isOhlcSeriesData,
   isOhlcSeriesType,
   type Bounds,
+  type GanttSeriesData,
   type OhlcSeriesData,
   type PlotShape,
   type SeriesData,
@@ -28,6 +30,7 @@ import {
   getOhlcHalfBarWidth,
   isOhlcBarIncreasing,
 } from '../ohlcBars';
+import { GANTT_MIN_BAR_HEIGHT, getGanttHalfBarHeight } from '../ganttBars';
 import { getStalePixelGrid } from '../pixelGrid';
 
 /** Points filled per path when drawing scatter series. */
@@ -41,12 +44,20 @@ type Projection = (x: number, y: number) => [number, number];
 /** The shortest gradient line, in pixels, an area fill is drawn with. */
 const MIN_GRADIENT_PIXELS = 1;
 
-/** How to draw the bars of an `ohlc` or `candlestick` series. */
+/** How to draw the bars of an `ohlc`, `candlestick`, or `gantt` series. */
 interface BarStyle {
-  /** Half a bar's width, in data units. */
+  /** Half an OHLC bar's width, in data units. */
   halfWidth: number;
   increasingColor: string;
   decreasingColor: string;
+  /** Half a gantt bar's height, in data units. */
+  halfHeight: number;
+  /** The smallest a gantt bar is drawn, in projected pixels. */
+  minWidth: number;
+  minHeight: number;
+  /** Projected extent of the canvas, to skip bars outside it. */
+  clipWidth: number;
+  clipHeight: number;
 }
 
 /**
@@ -62,7 +73,7 @@ interface RetainedSeries {
 }
 
 const CAPABILITIES: PlotRendererCapabilities = {
-  seriesTypes: ['scatter', 'line', 'area', 'ohlc', 'candlestick'],
+  seriesTypes: ['scatter', 'line', 'area', 'ohlc', 'candlestick', 'gantt'],
   incrementalUpdates: false,
 };
 
@@ -430,6 +441,61 @@ export class CanvasRenderer implements PlotRenderer {
     finish();
   }
 
+  /**
+   * Fills every bar of a `gantt` series as one path, so overlapping bars
+   * blend once. Bars too small to see are grown to the minimum size, and bars
+   * off the canvas are skipped.
+   */
+  private static drawGantt(
+    context: Context2d,
+    data: GanttSeriesData,
+    project: Projection,
+    color: string,
+    bars: BarStyle
+  ): void {
+    const { halfHeight, minWidth, minHeight, clipWidth, clipHeight } = bars;
+    context.fillStyle = color;
+    context.beginPath();
+    let pending = 0;
+    for (let i = 0; i < data.length; i += 1) {
+      const start = data.x[i];
+      const row = data.y[i];
+      const end = Number.isFinite(data.xEnd[i]) ? data.xEnd[i] : start;
+      if (Number.isFinite(start) && Number.isFinite(row)) {
+        const [startX, top] = project(start, row + halfHeight);
+        const [endX, bottom] = project(end, row - halfHeight);
+        let left = Math.min(startX, endX);
+        let width = Math.abs(endX - startX);
+        if (width < minWidth) {
+          left -= (minWidth - width) / 2;
+          width = minWidth;
+        }
+        let upper = Math.min(top, bottom);
+        let height = Math.abs(bottom - top);
+        if (height < minHeight) {
+          upper -= (minHeight - height) / 2;
+          height = minHeight;
+        }
+        if (
+          left + width >= 0 &&
+          left <= clipWidth &&
+          upper + height >= 0 &&
+          upper <= clipHeight
+        ) {
+          context.rect(left, upper, width, height);
+          pending += 1;
+          // Very large paths can silently fail to rasterize on accelerated canvases
+          if (pending === SCATTER_PATH_BATCH) {
+            context.fill();
+            context.beginPath();
+            pending = 0;
+          }
+        }
+      }
+    }
+    context.fill();
+  }
+
   private static drawData(
     context: Context2d,
     descriptor: SeriesDescriptor,
@@ -468,6 +534,10 @@ export class CanvasRenderer implements PlotRenderer {
           bars.decreasingColor,
           size
         );
+      }
+    } else if (descriptor.type === 'gantt') {
+      if (isGanttSeriesData(data)) {
+        CanvasRenderer.drawGantt(context, data, project, color, bars);
       }
     } else if (descriptor.type === 'line' || descriptor.type === 'area') {
       if (size > 0) {
@@ -516,6 +586,7 @@ export class CanvasRenderer implements PlotRenderer {
       descriptor.type === 'scatter'
         ? (descriptor.style?.pointSize ?? theme.pointSize)
         : (descriptor.style?.lineWidth ?? theme.lineWidth);
+    const halfHeight = getGanttHalfBarHeight(theme, descriptor.style);
     const bars: BarStyle = {
       halfWidth: isOhlcSeriesType(descriptor.type)
         ? getOhlcHalfBarWidth(
@@ -526,6 +597,11 @@ export class CanvasRenderer implements PlotRenderer {
         : 0,
       increasingColor: theme.ohlcIncreasingColor,
       decreasingColor: theme.ohlcDecreasingColor,
+      halfHeight,
+      minWidth: theme.ganttMinBarWidth,
+      minHeight: GANTT_MIN_BAR_HEIGHT,
+      clipWidth: this.width,
+      clipHeight: this.height,
     };
     context.globalAlpha = opacity;
     const grid = getStalePixelGrid(
@@ -563,6 +639,13 @@ export class CanvasRenderer implements PlotRenderer {
     if (scratch == null || this.scratch == null) {
       return;
     }
+    const gridBars: BarStyle = {
+      ...bars,
+      minWidth: bars.minWidth * devicePixelRatio,
+      minHeight: bars.minHeight * devicePixelRatio,
+      clipWidth: columns,
+      clipHeight: rows,
+    };
     CanvasRenderer.drawData(
       scratch,
       descriptor,
@@ -573,7 +656,7 @@ export class CanvasRenderer implements PlotRenderer {
       ],
       color,
       size * devicePixelRatio,
-      bars,
+      gridBars,
       layer,
       fill
     );

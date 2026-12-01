@@ -23,6 +23,12 @@ export interface PlotArea {
 /** Minimum space between neighbouring x tick labels, in pixels. */
 const X_LABEL_GAP = 16;
 
+/**
+ * Y tick labels fit no closer than this many times the font size, for axes
+ * that label densely, such as categories.
+ */
+const Y_LABEL_LINE_HEIGHT = 1.5;
+
 /** Gap between the stripes hatching a region that is still loading, in pixels. */
 const PENDING_STRIPE_SPACING = 8;
 
@@ -186,7 +192,13 @@ export class AxisPainter {
             axis.max,
             area.width
           )
-        : AxisPainter.getYTicks(axis.ticks, axis.min, axis.max, area.height)
+        : AxisPainter.getYTicks(
+            axis.ticks,
+            axis.min,
+            axis.max,
+            area.height,
+            theme
+          )
     );
 
     // Only the primary axes draw gridlines, which would not line up otherwise
@@ -418,7 +430,7 @@ export class AxisPainter {
       return 0;
     }
     context.font = `${theme.fontSize}px ${theme.fontFamily}`;
-    const ticks = AxisPainter.getYTicks(generate, min, max, areaHeight);
+    const ticks = AxisPainter.getYTicks(generate, min, max, areaHeight, theme);
     let widest = 0;
     for (let i = 0; i < ticks.length; i += 1) {
       widest = Math.max(widest, context.measureText(ticks[i].label).width);
@@ -430,9 +442,19 @@ export class AxisPainter {
     generate: AxisTickGenerator | undefined,
     min: number,
     max: number,
-    areaHeight: number
+    areaHeight: number,
+    theme: PlotTheme
   ): AxisTick[] {
-    return (generate ?? linearTicks)(min, max, clampTickCount(areaHeight / 45));
+    const maxCount = Math.max(
+      1,
+      Math.floor(areaHeight / (theme.fontSize * Y_LABEL_LINE_HEIGHT))
+    );
+    return (generate ?? linearTicks)(
+      min,
+      max,
+      clampTickCount(areaHeight / 45),
+      maxCount
+    );
   }
 
   /**

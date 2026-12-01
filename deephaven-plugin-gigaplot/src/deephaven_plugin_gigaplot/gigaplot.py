@@ -3,8 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Sequence, TypedDict, Union
 
-from deephaven import ui
+from deephaven import agg, ui
+from deephaven import updateby as uby
 from deephaven.table import Table
+from deephaven.time import to_j_duration
 from deephaven.ui.elements import FunctionElement
 
 from .scales import Scale, ScaleLike, _parse_scale
@@ -15,6 +17,7 @@ from .downsample import (
     area_bounds,
     bounds,
     downsample as downsample_table,
+    gantt_bounds,
     ohlc_bounds,
 )
 
@@ -30,9 +33,11 @@ __all__ = [
     "Plot",
     "PointScaling",
     "TooltipPart",
+    "Wheel",
     "area",
     "axis",
     "candlestick",
+    "gantt",
     "layer",
     "line",
     "line3d",
@@ -46,8 +51,12 @@ _VIEWPORT_KEYS = ("x_min", "x_max", "x_bin", "y_min", "y_max", "y_bin")
 _ORIGIN_KEYS = ("x_origin", "y_origin")
 
 SeriesType = Literal[
-    "line", "scatter", "area", "ohlc", "candlestick", "scatter3d", "line3d"
+    "line", "scatter", "area", "ohlc", "candlestick", "gantt", "scatter3d", "line3d"
 ]
+
+# Must match the columns TableDataSource.ts reads for gantt plots
+_GANTT_ROW = "__GigaplotRow"
+_GANTT_GROUP = "__GigaplotGroup"
 
 TooltipPart = Literal["box", "markers", "guides", "x_axis_label", "y_axis_labels"]
 """A part of what is drawn while hovering a plot."""
@@ -56,6 +65,14 @@ LegendPosition = Literal["overlay", "right"]
 """Where the legend is drawn: over the top of the plot, or beside it."""
 
 _LEGEND_POSITIONS = ("overlay", "right")
+
+Wheel = Literal["zoom", "pan"]
+"""
+What the mouse wheel does: "zoom" about the cursor, or "pan", which scrolls
+the plot like a long document and zooms with ctrl or cmd held.
+"""
+
+_WHEELS = ("zoom", "pan")
 
 # Must match TOOLTIP_PARTS in tooltipOptions.ts
 _TOOLTIP_PARTS = ("box", "markers", "guides", "x_axis_label", "y_axis_labels")
@@ -403,8 +420,9 @@ class _Layer:
     table: Table
     x: str
     type: SeriesType
-    # Exactly one of y, for line, scatter, and area plots, and ohlc, the
-    # open, high, low, and close columns of bars, is set
+    # Exactly one of y, for line, scatter, area, and gantt plots, and ohlc,
+    # the open, high, low, and close columns of bars, is set. A gantt plot's y
+    # is its one category column, and x where its bars start.
     y: tuple[str, ...] | None
     ohlc: tuple[tuple[str, ...], ...] | None
     x_axis: AxisRef | None
@@ -417,6 +435,17 @@ class _Layer:
     stacked: bool = False
     groupnorm: GroupNorm | None = None
     fill: tuple[Fill | None, ...] | None = None
+    # Where a gantt plot's bars end, and the column splitting them into series
+    x_end: str | None = None
+    by: str | None = None
+    # A gantt plot's row labels, if not y, how its bars look, and where it starts
+    y_label: str | None = None
+    bar_labels: bool = False
+    bar_height: float | None = None
+    bar_heights: Mapping[str, float] | None = None
+    color_map: Mapping[str, str] | None = None
+    visible_rows: int | None = None
+    visible_span: float | None = None
 
 
 @dataclass(frozen=True)
@@ -435,6 +464,7 @@ class _ResolvedPlot:
     title: str | None
     tooltip: bool | list[str]
     legend_position: LegendPosition
+    wheel: Wheel | None
 
 
 def _parse_axis_scale(axis_id: str, dimension: str, scale: ScaleLike) -> Scale | None:
@@ -561,19 +591,23 @@ def _resolve_plot(plot: Plot) -> _ResolvedPlot:
         raise ValueError(
             f"legend_position must be one of {list(_LEGEND_POSITIONS)}, got {legend_position!r}"
         )
+    if plot.wheel is not None and plot.wheel not in _WHEELS:
+        raise ValueError(f"wheel must be one of {list(_WHEELS)}, got {plot.wheel!r}")
     return _ResolvedPlot(
         layers=named,
         axes=tuple(axes.items()),
         title=plot.title,
         tooltip=_parse_tooltip(tooltip),
         legend_position=legend_position,
+        wheel=plot.wheel,
     )
 
 
 class Plot(FunctionElement):
     """
     A 2D plot of one or more layers, as :func:`line`, :func:`scatter`,
-    :func:`area`, :func:`ohlc`, :func:`candlestick`, and :func:`layer` make.
+    :func:`area`, :func:`ohlc`, :func:`candlestick`, :func:`gantt`, and
+    :func:`layer` make.
     Render it like any other element, or layer it with others.
     """
 
@@ -586,6 +620,7 @@ class Plot(FunctionElement):
         tooltip: bool | Sequence[TooltipPart] | None = None,
         legend_position: LegendPosition | None = None,
         key: str | None = None,
+        wheel: Wheel | None = None,
     ):
         self.layers = tuple(layers)
         self.x_axes = dict(x_axes or {})
@@ -593,6 +628,7 @@ class Plot(FunctionElement):
         self.title = title
         self.tooltip = tooltip
         self.legend_position = legend_position
+        self.wheel = wheel
         if not self.layers:
             raise ValueError("A plot needs at least one layer")
         # Resolved now, so mistakes are reported where they were made
@@ -614,6 +650,7 @@ def layer(
     tooltip: bool | Sequence[TooltipPart] | None = None,
     legend_position: LegendPosition | None = None,
     key: str | None = None,
+    wheel: Wheel | None = None,
 ) -> Plot:
     """
     Draw plots on top of each other, such as a line over a scatter, or series
@@ -664,6 +701,9 @@ def layer(
         legend_position: Where to draw the legend. Defaults to the first
             plot's.
         key: The element's key.
+        wheel: What the mouse wheel does: "zoom" about the cursor, or "pan",
+            which scrolls the plot and zooms with ctrl or cmd held. Defaults
+            to the first plot's, and then to "zoom".
 
     Returns:
         The layered plot.
@@ -703,7 +743,51 @@ def layer(
         tooltip=first("tooltip", tooltip),
         legend_position=first("legend_position", legend_position),
         key=key,
+        wheel=first("wheel", wheel),
     )
+
+
+def _numbered(
+    table: Table,
+    column: str,
+    name: str,
+    start: int,
+    step: int,
+    label: str | None = None,
+) -> Table:
+    """
+    The distinct values of a column, in the order they first appear, each
+    numbered ``start``, ``start + step``, and so on, with the first value of
+    ``label`` for each if given. Numbered with ``update_by`` rather than the
+    row position, which a ticking table cannot use, so a value added later is
+    numbered after the rest.
+    """
+    distinct = (
+        table.select_distinct(column)
+        if label is None or label == column
+        else table.agg_by([agg.first(label)], by=[column])
+    )
+    columns = [column] if label is None or label == column else [column, label]
+    return (
+        distinct.update_view("__GigaplotOne = 1L")
+        .update_by(uby.cum_sum(f"{name} = __GigaplotOne"))
+        .update_view(f"{name} = {start - step}L + {name} * {step}L")
+        .view(columns + [name])
+    )
+
+
+def _gantt_rows(table: Table, y: str, label: str | None = None) -> Table:
+    """
+    Each category of a gantt plot with its row: 0 for the first to appear,
+    then -1, -2, and so on, so the first is at the top and later ones are
+    added below. With ``label``, each also has the label of its first bar.
+    """
+    return _numbered(table, y, _GANTT_ROW, 0, -1, label)
+
+
+def _gantt_groups(table: Table, by: str) -> Table:
+    """Each value of a gantt plot's ``by`` column with its series, from 0."""
+    return _numbered(table, by, _GANTT_GROUP, 0, 1)
 
 
 def _use_layer(
@@ -721,7 +805,38 @@ def _use_layer(
         layer.ohlc,
     )
     downsample, stacked, groupnorm = layer.downsample, layer.stacked, layer.groupnorm
+    x_end, by = layer.x_end, layer.by
+    is_gantt = type == "gantt"
+    category = y[0] if is_gantt and y else None
     x_scale, y_scale = scales.get("x_scale"), scales.get("y_scale")
+    # Gantt rows and series are numbered on the server, so it can bin by them.
+    # Called on every render, like every hook, even though only gantt needs it.
+    rows_table = ui.use_memo(
+        lambda: (
+            _gantt_rows(table, category, layer.y_label)
+            if category is not None
+            else None
+        ),
+        [table, category, layer.y_label],
+    )
+    groups_table = ui.use_memo(
+        lambda: _gantt_groups(table, by) if is_gantt and by is not None else None,
+        [table, is_gantt, by],
+    )
+    table = ui.use_memo(
+        lambda: (
+            table
+            if rows_table is None
+            else (
+                table.natural_join(rows_table, on=[category], joins=[_GANTT_ROW])
+                if groups_table is None
+                else table.natural_join(
+                    rows_table, on=[category], joins=[_GANTT_ROW]
+                ).natural_join(groups_table, on=[by], joins=[_GANTT_GROUP])
+            )
+        ),
+        [table, rows_table, groups_table],
+    )
     # Called on every render, like every hook, even though only bars need it
     table, ohlc = ui.use_memo(
         lambda: (table, ohlc) if ohlc is None else _unique_ohlc(table, x, ohlc),
@@ -731,13 +846,15 @@ def _use_layer(
         lambda: _stack_areas(table, y, groupnorm) if stacked and y else table,
         [table, y, stacked, groupnorm],
     )
-    # What a downsampler is given: the y columns, or each bar's four columns in turn
-    value_columns = (
-        list(y)
-        if ohlc is None
-        else [column for series in zip(*ohlc) for column in series]
-    )
-    columns_key = (y, ohlc)
+    # What a downsampler is given: the y columns, each bar's four columns in
+    # turn, or a gantt bar's end, row, and series
+    if is_gantt:
+        value_columns = [x_end, _GANTT_ROW] + ([_GANTT_GROUP] if by else [])
+    elif ohlc is None:
+        value_columns = list(y)
+    else:
+        value_columns = [column for series in zip(*ohlc) for column in series]
+    columns_key = (y, ohlc, x_end, by)
     downsampler: Downsampler | None = None
     if callable(downsample):
         downsampler = downsample
@@ -755,6 +872,8 @@ def _use_layer(
             return None
         if type == "area":
             return area_bounds(table, x, value_columns)
+        if is_gantt:
+            return gantt_bounds(table, x, x_end, _GANTT_ROW)
         if ohlc is None:
             return bounds(table, x, value_columns)
         _opens, highs, lows, _closes = ohlc
@@ -789,7 +908,20 @@ def _use_layer(
         "bounds": plot_bounds,
         "onViewportChange": on_viewport_change if is_downsampled else None,
         "x": x,
-        "y": list(y) if y is not None else None,
+        # A gantt plot's rows are numbered in a column of their own
+        "y": [_GANTT_ROW] if is_gantt else list(y) if y is not None else None,
+        "xEnd": x_end,
+        # The column the client labels rows with
+        "category": layer.y_label if layer.y_label is not None else category,
+        "rows": rows_table,
+        "barLabels": layer.bar_labels if is_gantt else None,
+        "barHeight": layer.bar_height,
+        "barHeights": dict(layer.bar_heights) if layer.bar_heights else None,
+        "colorMap": dict(layer.color_map) if layer.color_map else None,
+        "visibleRows": layer.visible_rows,
+        "visibleSpan": layer.visible_span,
+        "by": by if is_gantt else None,
+        "groups": groups_table,
         "open": list(opens) if opens is not None else None,
         "high": list(highs) if highs is not None else None,
         "low": list(lows) if lows is not None else None,
@@ -822,6 +954,7 @@ def _layered(plot: _ResolvedPlot) -> ui.BaseElement:
         title=plot.title,
         tooltip=plot.tooltip,
         legend_position=plot.legend_position,
+        wheel=plot.wheel,
         # The client defaults titles that are None to the first layer's column
         axes={
             axis_id: {"side": resolved.side, "title": resolved.title}
@@ -836,8 +969,15 @@ def _single(
     title: str | None,
     tooltip: bool | Sequence[TooltipPart] | None,
     legend_position: LegendPosition | None,
+    wheel: Wheel | None = None,
 ) -> Plot:
-    return Plot([layer], title=title, tooltip=tooltip, legend_position=legend_position)
+    return Plot(
+        [layer],
+        title=title,
+        tooltip=tooltip,
+        legend_position=legend_position,
+        wheel=wheel,
+    )
 
 
 def line(
@@ -1343,6 +1483,205 @@ def candlestick(
         x_axis,
         y_axis,
     )
+
+
+def gantt(
+    table: Table,
+    x_start: str,
+    x_end: str,
+    y: str,
+    by: str | None = None,
+    title: str | None = None,
+    x_title: str | None = None,
+    y_title: str | None = None,
+    downsample: bool | Downsampler = True,
+    tooltip: bool | Sequence[TooltipPart] | None = None,
+    legend_position: LegendPosition | None = None,
+    x_scale: ScaleLike = None,
+    x_axis: AxisRef | None = None,
+    y_axis: AxisRef | None = None,
+    y_label: str | None = None,
+    bar_labels: bool = False,
+    bar_height: float | Mapping[str, float] | None = None,
+    color_discrete_map: Mapping[str, str] | None = None,
+    visible_rows: int | None = None,
+    visible_span: Any = None,
+    wheel: Wheel | None = None,
+) -> Plot:
+    """
+    Plot each row of a table as a bar from its start to its end, in a row
+    for its category, such as the tasks of a schedule or the jobs of a
+    cluster's machines. Categories are rows from the top down, in the order
+    they first appear, and new ones are added at the bottom. Hovering a bar
+    lists its category, start, and end.
+
+    Downsampling merges the bars each pixel row covers, so a plot of millions
+    of bars only sends what fits on screen, and zooming in shows the bars
+    themselves.
+
+    Examples:
+        A project plan, with a series per phase::
+
+            gantt(tasks, x_start="Start", x_end="End", y="Task", by="Phase")
+
+        A schedule of a million tasks, a row each, labelled with their
+        names, that opens on its first rows and weeks and scrolls down::
+
+            gantt(
+                tasks, x_start="Start", x_end="End", y="Id", y_label="Task",
+                bar_labels=True, visible_rows=30, visible_span="P21D", wheel="pan",
+            )
+
+    Args:
+        table: The table to plot, a row per bar, in any order. Ticking tables
+            update the plot live, such as bars whose end moves as they run.
+        x_start: The column of where each bar starts. Numeric or Instant.
+        x_end: The column of where each bar ends, of the same type. A null
+            end draws a bar as a milestone at its start.
+        y: The column of each bar's category, which picks its row. Any type;
+            rows are labelled with its values.
+        by: A column to split the bars into series by, each drawn in its own
+            color and listed in the legend under its value. Series are in the
+            order their values first appear. Defaults to one series, named
+            after ``y``.
+        title: Optional title for the plot.
+        x_title: Title for the x axis. Defaults to the x_start column name.
+            Pass an empty string to hide it.
+        y_title: Title for the y axis. Defaults to the y column name. Pass an
+            empty string to hide it.
+        downsample: Reduce the table on the server to what the plot can show
+            at its current size, zoom, and pan, and replace the reduced table as
+            those change. Pass a Downsampler to use your own algorithm, or False
+            to send the whole table to the client.
+        tooltip: What to draw while hovering the plot. True draws a tooltip box
+            and outlines the hovered bar, and False draws nothing. To choose,
+            pass the parts to draw: "box" for the tooltip box, "markers" for
+            the outline, "guides" for dashed lines from the bar to the axes,
+            "x_axis_label" to label its start on the x axis, and
+            "y_axis_labels" to label its category on the y axis.
+        legend_position: Where to draw the legend. "overlay" lists the series
+            across the top of the plot, over the data; "right" lists them in a
+            column beside the plot, which narrows to make room. Defaults to
+            "overlay".
+        x_scale: How x values map to positions along the axis: a scale from
+            :func:`calendar_scale` to remove the nights, weekends, and holidays
+            between business sessions, or :func:`breaks_scale`,
+            :func:`log_scale`, :func:`exp_scale`, or :func:`pow_scale`, or
+            "log". Defaults to linear. Bars are binned evenly along the scale.
+        x_axis: The x axis to draw against, for layering this plot with
+            others with :func:`layer`: "bottom", the default, "top" for a
+            second x axis along the top, a name of your own, or an
+            :func:`axis`.
+        y_axis: The y axis to draw against: "left", the default, "right" for
+            a second y axis on the right, a name of your own, or an
+            :func:`axis`. Each gantt plot numbers its own rows, so gantt plots
+            layered together should draw against axes of their own.
+        y_label: A column to label rows with, in place of ``y``, so ``y`` can
+            be a unique key, such as a task id, while rows show names that
+            repeat. Each row takes the label of its first bar. Defaults the
+            y axis title.
+        bar_labels: Label each bar with its row's label, beside its end,
+            while rows are tall enough for text. Suits a bar per row.
+        bar_height: Height of the bars as a fraction of a row, or a dict of
+            heights by value of ``by``, such as thin bars for summary rows.
+            Defaults to the theme's.
+        color_discrete_map: Colors of the series by value of ``by``, as CSS
+            colors. Others take the theme's colors in turn.
+        visible_rows: Open on this many of the first rows, rather than all of
+            them, at a size to read. Scroll with ``wheel="pan"``, and double
+            click to see every row.
+        visible_span: Open on this much of x from the earliest start, rather
+            than all of it: a duration for an Instant column, such as
+            ``"P21D"``, ``"PT8H"``, or a ``timedelta``, or a number for a
+            numeric one.
+        wheel: What the mouse wheel does: "zoom" about the cursor, the
+            default, or "pan", which scrolls down the rows and across with
+            shift held, and zooms with ctrl or cmd held.
+    Returns:
+        The plot, to render, or to draw with others with :func:`layer`.
+    """
+    for name, column in (("x_start", x_start), ("x_end", x_end), ("y", y)):
+        if not isinstance(column, str) or not column:
+            raise ValueError(f"{name} must be a column name, got {column!r}")
+    for name, column in (("by", by), ("y_label", y_label)):
+        if column is not None and (not isinstance(column, str) or not column):
+            raise ValueError(f"{name} must be a column name or None, got {column!r}")
+    bar_heights: Mapping[str, float] | None = None
+    if isinstance(bar_height, Mapping):
+        bar_heights = {
+            str(key): _parse_bar_height(value) for key, value in bar_height.items()
+        }
+        bar_height = None
+    elif bar_height is not None:
+        bar_height = _parse_bar_height(bar_height)
+    if visible_rows is not None and (
+        isinstance(visible_rows, bool)
+        or not isinstance(visible_rows, int)
+        or visible_rows < 1
+    ):
+        raise ValueError(f"visible_rows must be a positive int, got {visible_rows!r}")
+    return _single(
+        _Layer(
+            table,
+            x_start,
+            "gantt",
+            (y,),
+            None,
+            x_axis,
+            y_axis,
+            x_title,
+            y_title,
+            x_scale,
+            None,
+            downsample,
+            x_end=x_end,
+            by=by,
+            y_label=y_label,
+            bar_labels=bool(bar_labels),
+            bar_height=bar_height,
+            bar_heights=bar_heights,
+            color_map=(
+                {str(key): str(value) for key, value in color_discrete_map.items()}
+                if color_discrete_map
+                else None
+            ),
+            visible_rows=visible_rows,
+            visible_span=_parse_span(table, x_start, visible_span),
+        ),
+        title,
+        tooltip,
+        legend_position,
+        wheel,
+    )
+
+
+def _parse_bar_height(value: Any) -> float:
+    height = float(value)
+    if not 0 < height <= 1:
+        raise ValueError(f"bar_height must be above 0 and at most 1, got {value!r}")
+    return height
+
+
+def _parse_span(table: Table, column: str, span: Any) -> float | None:
+    """
+    A span along x in plot units: nanoseconds for an Instant column, from a
+    duration, and the number itself for a numeric one.
+    """
+    if span is None:
+        return None
+    if table.definition[column].data_type.j_name == "java.time.Instant":
+        if isinstance(span, (int, float)) and not isinstance(span, bool):
+            nanos = int(span)
+        else:
+            nanos = int(to_j_duration(span).toNanos())
+        if nanos <= 0:
+            raise ValueError(f"visible_span must be a positive duration, got {span!r}")
+        return float(nanos)
+    if isinstance(span, bool) or not isinstance(span, (int, float)) or not span > 0:
+        raise ValueError(
+            f"visible_span must be a positive number for numeric column {column}, got {span!r}"
+        )
+    return float(span)
 
 
 def _parse_camera(camera: Camera | None) -> dict[str, float] | None:

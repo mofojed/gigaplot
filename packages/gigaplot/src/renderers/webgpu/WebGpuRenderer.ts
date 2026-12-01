@@ -2,6 +2,7 @@
 import {
   copySeriesData,
   createSeriesData,
+  isGanttSeriesData,
   isOhlcSeriesData,
   isOhlcSeriesType,
   type Bounds,
@@ -25,6 +26,7 @@ import type {
 } from '../PlotRenderer';
 import { applyDeltaToSeriesData } from '../applyDeltaToSeriesData';
 import { limitFillStops, MAX_FILL_STOPS, resolveAreaFill } from '../areaFill';
+import { GANTT_MIN_BAR_HEIGHT, getGanttHalfBarHeight } from '../ganttBars';
 import { getOhlcBarSpacing, getOhlcHalfBarWidth } from '../ohlcBars';
 import { getStalePixelGrid } from '../pixelGrid';
 import {
@@ -34,7 +36,7 @@ import {
 } from './sharedWebGpu';
 
 const CAPABILITIES: PlotRendererCapabilities = {
-  seriesTypes: ['scatter', 'line', 'area', 'ohlc', 'candlestick'],
+  seriesTypes: ['scatter', 'line', 'area', 'ohlc', 'candlestick', 'gantt'],
   incrementalUpdates: true,
 };
 
@@ -46,6 +48,12 @@ const BAR_STRIDE = 5;
 
 /** Floats per area point in the storage buffer: x, y, and base. */
 const AREA_STRIDE = 3;
+
+/**
+ * Floats per gantt bar in the storage buffer: start, end, row, and 1 if the
+ * bar is drawn, as a `vec4<f32>`.
+ */
+const GANTT_STRIDE = 4;
 
 /**
  * Floats in the fill uniform struct: 16 vec4 stop colors, 4 vec4 of stop
@@ -79,7 +87,10 @@ interface SeriesResources {
    * advances it rather than moving any data, and appends land after the end.
    */
   start: number;
-  /** Floats per point in `buffer`: {@link POINT_STRIDE}, {@link BAR_STRIDE}, or {@link AREA_STRIDE}. */
+  /**
+   * Floats per point in `buffer`: {@link POINT_STRIDE}, {@link BAR_STRIDE},
+   * {@link AREA_STRIDE}, or {@link GANTT_STRIDE}.
+   */
   stride: number;
   /** Smallest x gap between bars, which sizes them. Only kept for bar data. */
   barSpacing?: number;
@@ -272,6 +283,22 @@ export class WebGpuRenderer implements PlotRenderer {
         values[base + 3] = data.low[index] - origin.y;
         values[base + 4] = data.y[index] - origin.y;
       }
+    } else if (stride === GANTT_STRIDE && isGanttSeriesData(data)) {
+      for (let i = 0; i < count; i += 1) {
+        const index = offset + i;
+        const start = data.x[index];
+        const end = data.xEnd[index];
+        const row = data.y[index];
+        // Left as zeros, which the shader skips, when there is nothing to draw
+        if (Number.isFinite(start) && Number.isFinite(row)) {
+          const base = i * GANTT_STRIDE;
+          values[base] = start - origin.x;
+          // A bar with no end is a milestone at its start
+          values[base + 1] = (Number.isFinite(end) ? end : start) - origin.x;
+          values[base + 2] = row - origin.y;
+          values[base + 3] = 1;
+        }
+      }
     } else if (stride === AREA_STRIDE) {
       for (let i = 0; i < count; i += 1) {
         const index = offset + i;
@@ -371,6 +398,9 @@ export class WebGpuRenderer implements PlotRenderer {
   private getStride(seriesId: string, data: SeriesData): number {
     if (isOhlcSeriesData(data)) {
       return BAR_STRIDE;
+    }
+    if (isGanttSeriesData(data)) {
+      return GANTT_STRIDE;
     }
     return this.seriesTypes.get(seriesId) === 'area'
       ? AREA_STRIDE
@@ -547,7 +577,7 @@ export class WebGpuRenderer implements PlotRenderer {
     color: string,
     size: number,
     opacity: number,
-    bar?: { halfWidth: number; isCandlestick: boolean }
+    bar?: { x: number; y: number }
   ): void {
     const { device } = this.shared as SharedWebGpu;
     const { devicePixelRatio, theme } = this;
@@ -585,8 +615,8 @@ export class WebGpuRenderer implements PlotRenderer {
     values[17] = downGreen;
     values[18] = downBlue;
     values[19] = downAlpha * opacity;
-    values[20] = bar?.halfWidth ?? 0;
-    values[21] = bar?.isCandlestick === true ? 1 : 0;
+    values[20] = bar?.x ?? 0;
+    values[21] = bar?.y ?? 0;
     values[22] = 0;
     values[23] = 0;
     device.queue.writeBuffer(resources.uniformBuffer, 0, values);
@@ -709,18 +739,40 @@ export class WebGpuRenderer implements PlotRenderer {
         size,
         opacity,
         {
-          halfWidth: getOhlcHalfBarWidth(
+          x: getOhlcHalfBarWidth(
             resources.barSpacing,
             theme,
             (viewport.xMax - viewport.xMin) / Math.max(1, this.width)
           ),
-          isCandlestick,
+          y: isCandlestick ? 1 : 0,
         }
       );
       pass.setPipeline(shared.ohlcPipeline);
       pass.setBindGroup(0, resources.bindGroup);
       const parts = isCandlestick ? 2 : 3;
       pass.draw(4, length * parts, 0, resources.start * parts);
+      return;
+    }
+    if (type === 'gantt') {
+      const { length } = resources.data;
+      // Gantt data has not arrived yet, so there is nothing this pipeline can read
+      if (resources.stride !== GANTT_STRIDE || length <= 0) {
+        return;
+      }
+      this.writeUniforms(
+        resources,
+        viewport,
+        color,
+        theme.ganttMinBarWidth,
+        opacity,
+        {
+          x: getGanttHalfBarHeight(theme, descriptor.style),
+          y: GANTT_MIN_BAR_HEIGHT * this.devicePixelRatio,
+        }
+      );
+      pass.setPipeline(shared.ganttPipeline);
+      pass.setBindGroup(0, resources.bindGroup);
+      pass.draw(4, length, 0, resources.start);
       return;
     }
     // Points are read as pairs, so bar data cannot be drawn as points

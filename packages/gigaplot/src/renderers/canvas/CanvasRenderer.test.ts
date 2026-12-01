@@ -1,4 +1,5 @@
 import {
+  ganttSeriesDataFromArrays,
   ohlcSeriesDataFromArrays,
   seriesDataFromArrays,
   type PlotFill,
@@ -108,6 +109,48 @@ it('draws ohlc and candlestick bars in their direction colors', async () => {
   ]);
   // Only candlesticks have bodies to fill
   expect(fill).toHaveBeenCalledTimes(2);
+});
+
+it('draws gantt bars at least the minimum size, skipping those off the canvas', async () => {
+  const canvas = document.createElement('canvas');
+  const renderer = new CanvasRenderer();
+  await renderer.initialize(canvas, defaultPlotTheme);
+  renderer.resize(100, 100, 1);
+  renderer.setShape({ series: [{ id: 'g', name: 'G', type: 'gantt' }] });
+  renderer.setSeriesData(
+    'g',
+    ganttSeriesDataFromArrays([10, 50, 200], [30, NaN, 300], [1, 2, 1])
+  );
+  renderer.setViewport({ xMin: 0, xMax: 100, yMin: 0, yMax: 10 });
+  const context = canvas.getContext('2d') as CanvasRenderingContext2D;
+  const rect = jest.spyOn(context, 'rect');
+
+  renderer.render();
+
+  // Rows are 10 pixels apart, and bars 0.8 of a row tall
+  expect(rect.mock.calls).toEqual([
+    [10, 86, 20, 8],
+    // A bar with no end is a milestone, grown to the least width
+    [49.5, 76, 1, 8],
+  ]);
+});
+
+it('draws gantt bars at the height their series sets', async () => {
+  const canvas = document.createElement('canvas');
+  const renderer = new CanvasRenderer();
+  await renderer.initialize(canvas, defaultPlotTheme);
+  renderer.resize(100, 100, 1);
+  renderer.setShape({
+    series: [{ id: 'g', name: 'G', type: 'gantt', style: { barHeight: 0.4 } }],
+  });
+  renderer.setSeriesData('g', ganttSeriesDataFromArrays([10], [30], [1]));
+  renderer.setViewport({ xMin: 0, xMax: 100, yMin: 0, yMax: 10 });
+  const context = canvas.getContext('2d') as CanvasRenderingContext2D;
+  const rect = jest.spyOn(context, 'rect');
+
+  renderer.render();
+
+  expect(rect.mock.calls).toEqual([[10, 88, 20, 4]]);
 });
 
 describe('area', () => {

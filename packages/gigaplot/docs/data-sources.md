@@ -29,13 +29,18 @@ if cheaply available, the overall bounds:
 ```
 
 No point data is needed here. The bounds are used to pick the initial viewport;
-omit them and the plot starts on a unit viewport until data arrives.
+omit them and the plot starts on a unit viewport until data arrives. To start
+somewhere other than all of the data, such as the first rows of a long
+schedule, add an `initialViewport` in data units, at any time; the plot moves
+there the first time a shape has one, unless the user has already moved it.
 
 The shape can also label the axes in the source's own units with
 `xAxisTicks` and `yAxisTicks`. Each is an `AxisTickGenerator` that takes the
 visible range and a target count and returns `{ value, label }` ticks. Without
 one, an axis shows evenly spaced numbers from `linearTicks`. The plot asks for
-fewer x ticks when their labels would overlap.
+fewer x ticks when their labels would overlap. A y axis also passes the most
+ticks whose labels fit, `maxCount`, for generators that label densely, such as
+`createCategoryTicks`.
 
 The shape can also give each axis a [scale](scales.md), `xScale` and
 `yScale`, such as a business calendar that removes nights and weekends, or a
@@ -132,6 +137,18 @@ they need, but the plot may still be reading it.
 to `x` and `y`, with `y` holding the close. Build them with
 `createOhlcSeriesData` or `ohlcSeriesDataFromArrays`, and send the same columns
 in every delta for the series.
+
+`gantt` series carry an `xEnd` array parallel to `x` and `y`: each bar runs
+from `x` to `xEnd` in the row at `y`, and a bar with no end is a milestone at
+its start. Rows are 1 apart, and need not be in any order. Build them with
+`createGanttSeriesData` or `ganttSeriesDataFromArrays`. To label rows with
+names, give the shape the ticks and formatter of `createCategoryTicks` and
+`createCategoryFormatter`; with `reversed`, category `i` is at row `-i`, so
+the first is at the top and new ones are added below. Category ticks label
+every row whose label fits, from the `maxCount` the y axis passes its tick
+generator. A series' style can set `barHeight`, as a fraction of a row, such
+as thin bars for the summaries of a schedule, and `barLabels`, which labels
+each bar with its row's name beside its end, for one bar per row.
 
 `area` series are filled from `y` down to an optional `base` array, or to zero
 without one. To stack areas, a source sends each one's running total as `y` and

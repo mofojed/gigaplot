@@ -1104,7 +1104,7 @@ describe('hover', () => {
     const layers = Array.from(container.querySelectorAll('canvas')).map(
       canvas => canvas.getAttribute('data-dh-plot-layer')
     );
-    expect(layers).toEqual(['axes', 'data', 'legend', 'hover']);
+    expect(layers).toEqual(['axes', 'data', 'labels', 'legend', 'hover']);
     view.destroy();
     expect(container.querySelector('canvas')).toBeNull();
   });
@@ -1194,6 +1194,101 @@ describe('hover', () => {
     view.setTooltip({ guides: true });
     await animationFrame();
     expect(view.getHover()?.points).toHaveLength(2);
+    view.destroy();
+  });
+});
+
+describe('wheel and initial viewport', () => {
+  async function makeView(options: ConstructorParameters<typeof PlotView>[2]) {
+    const view = new PlotView(container, makeSource(), {
+      registry: makeRegistry(makeRenderer()),
+      ...options,
+    });
+    const idle = waitForIdle(view);
+    await view.initialize();
+    await idle;
+    return view;
+  }
+
+  function wheel(init: WheelEventInit): void {
+    container.dispatchEvent(
+      new WheelEvent('wheel', { clientX: 400, clientY: 300, ...init })
+    );
+  }
+
+  it('starts on the initial viewport, and shows everything on reset', async () => {
+    const initialViewport = { xMin: 0, xMax: 1, yMin: 0.25, yMax: 0.5 };
+    const view = await makeView({ initialViewport });
+    expect(view.getViewport()).toEqual(initialViewport);
+
+    view.resetViewport();
+    expect(view.getViewport().xMax).toBeGreaterThan(2);
+    view.destroy();
+  });
+
+  it("moves to the shape's initial viewport when it arrives, only once", async () => {
+    const source = makeSource();
+    const view = new PlotView(container, source, {
+      registry: makeRegistry(makeRenderer()),
+    });
+    const idle = waitForIdle(view);
+    await view.initialize();
+    await idle;
+    const initialViewport = { xMin: 0.5, xMax: 1, yMin: 0, yMax: 0.5 };
+
+    source.pushShape({ initialViewport });
+    expect(view.getViewport()).toEqual(initialViewport);
+
+    view.resetViewport();
+    source.pushShape({ initialViewport });
+    expect(view.getViewport()).not.toEqual(initialViewport);
+    view.destroy();
+  });
+
+  it("keeps the user's viewport over a shape's initial one", async () => {
+    const source = makeSource();
+    const view = new PlotView(container, source, {
+      registry: makeRegistry(makeRenderer()),
+    });
+    const idle = waitForIdle(view);
+    await view.initialize();
+    await idle;
+    view.setViewport({ xMin: 0, xMax: 2, yMin: 0, yMax: 2 });
+    source.pushShape({
+      initialViewport: { xMin: 0.5, xMax: 1, yMin: 0, yMax: 0.5 },
+    });
+    expect(view.getViewport()).toEqual({ xMin: 0, xMax: 2, yMin: 0, yMax: 2 });
+    view.destroy();
+  });
+
+  it('scrolls down with the wheel in pan mode, and zooms with ctrl', async () => {
+    const view = await makeView({
+      wheel: 'pan',
+      initialViewport: { xMin: 0, xMax: 1, yMin: 0, yMax: 1 },
+    });
+    const { height } = view.getPlotArea();
+
+    wheel({ deltaY: height / 2 });
+    expect(view.getViewport()).toEqual({
+      xMin: 0,
+      xMax: 1,
+      yMin: -0.5,
+      yMax: 0.5,
+    });
+
+    wheel({ deltaY: -100, ctrlKey: true });
+    const zoomed = view.getViewport();
+    expect(zoomed.xMax - zoomed.xMin).toBeLessThan(1);
+    view.destroy();
+  });
+
+  it('zooms with the wheel by default', async () => {
+    const view = await makeView({
+      initialViewport: { xMin: 0, xMax: 1, yMin: 0, yMax: 1 },
+    });
+    wheel({ deltaY: 100 });
+    const { xMin, xMax } = view.getViewport();
+    expect(xMax - xMin).toBeGreaterThan(1);
     view.destroy();
   });
 });

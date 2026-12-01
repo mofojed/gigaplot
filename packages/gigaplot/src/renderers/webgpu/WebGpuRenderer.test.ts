@@ -1,5 +1,8 @@
 import type { SeriesData } from '../../model/PlotTypes';
-import { seriesDataFromArrays } from '../../model/PlotTypes';
+import {
+  ganttSeriesDataFromArrays,
+  seriesDataFromArrays,
+} from '../../model/PlotTypes';
 import { defaultPlotTheme } from '../../theme/PlotTheme';
 import { getSharedWebGpu } from './sharedWebGpu';
 import { WebGpuRenderer } from './WebGpuRenderer';
@@ -43,6 +46,7 @@ const STRIDE = 2;
 
 let writes: PointWrite[];
 let draws: Draw[];
+let pipelines: unknown[];
 
 function isPointBuffer(buffer: FakeBuffer): boolean {
   return (
@@ -63,8 +67,9 @@ beforeAll(() => {
 beforeEach(() => {
   writes = [];
   draws = [];
+  pipelines = [];
   const pass = {
-    setPipeline: jest.fn(),
+    setPipeline: (pipeline: unknown) => pipelines.push(pipeline),
     setBindGroup: jest.fn(),
     draw: (
       _vertexCount: number,
@@ -117,6 +122,7 @@ beforeEach(() => {
     ohlcPipeline: 'ohlc',
     areaLinePipeline: 'areaLine',
     areaFillPipeline: 'areaFill',
+    ganttPipeline: 'gantt',
   });
 });
 
@@ -131,7 +137,7 @@ function series(xs: number[]): SeriesData {
   );
 }
 
-async function createRenderer(type: 'line' | 'scatter' = 'line') {
+async function createRenderer(type: 'line' | 'scatter' | 'gantt' = 'line') {
   const context = {
     configure: jest.fn(),
     unconfigure: jest.fn(),
@@ -257,4 +263,24 @@ it('keeps the points after a gap at the start of a series', async () => {
   const [write] = writes;
   expect(write.values.slice(2)).toEqual([1, 0, 2, 10]);
   expect(write.values[1]).toBeNaN();
+});
+
+it('uploads gantt bars from their origin, flagging those with nothing to draw', async () => {
+  const renderer = await createRenderer('gantt');
+  renderer.setSeriesData(
+    'a',
+    ganttSeriesDataFromArrays([100, 105, NaN], [110, NaN, 120], [3, 4, 5])
+  );
+  renderer.render();
+
+  const { values } = writes[writes.length - 1];
+  const bars = [0, 1, 2].map(i => values.slice(i * 4, i * 4 + 4));
+  // A milestone ends where it starts, and a bar with no start is skipped
+  expect(bars).toEqual([
+    [0, 10, 0, 1],
+    [5, 5, 1, 1],
+    [0, 0, 0, 0],
+  ]);
+  expect(pipelines).toEqual(['gantt']);
+  expect(draws).toEqual([{ instanceCount: 3, firstInstance: 0 }]);
 });

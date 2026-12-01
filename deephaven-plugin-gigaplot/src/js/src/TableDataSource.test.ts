@@ -1,6 +1,9 @@
 import type { dh as DhType } from "@deephaven/jsapi-types";
 import type { SeriesDataRequest } from "gigaplot";
-import TableDataSource from "./TableDataSource";
+import TableDataSource, {
+  GANTT_GROUP_COLUMN,
+  GANTT_ROW_COLUMN,
+} from "./TableDataSource";
 import { INSTANT_TYPE, InstantAxis } from "./instants";
 
 const EVENT_UPDATED = "updated";
@@ -45,9 +48,21 @@ function makeTable(
     }),
     close: jest.fn(),
   };
+  let viewportListener: ((event: { detail: unknown }) => void) | undefined;
+  const viewport = {
+    addEventListener: jest.fn((_type: string, l: typeof listener) => {
+      viewportListener = l;
+      return () => {
+        viewportListener = undefined;
+      };
+    }),
+    setViewport: jest.fn(),
+    close: jest.fn(),
+  };
   const table = {
     findColumn: (name: string) => ({ name, type: types[name] ?? "double" }),
     subscribe: jest.fn(() => subscription),
+    setViewport: jest.fn(() => viewport),
     close: jest.fn(),
   };
   const emit = (rows: Row[]) => {
@@ -62,7 +77,24 @@ function makeTable(
       },
     });
   };
-  return { table: table as unknown as DhType.Table, emit, subscription };
+  /** Sends the rows of a viewport subscription, from position `offset`. */
+  const emitViewport = (offset: number, rows: Row[]) => {
+    viewportListener?.({
+      detail: {
+        offset,
+        rows: rows.map((row) => ({
+          get: (column: { name: string }) => row[column.name],
+        })),
+      },
+    });
+  };
+  return {
+    table: table as unknown as DhType.Table,
+    emit,
+    emitViewport,
+    subscription,
+    viewport,
+  };
 }
 
 function request(xMax: number): SeriesDataRequest {
@@ -623,6 +655,178 @@ describe("TableDataSource", () => {
       expect(bounds.table.close).toHaveBeenCalled();
       expect(table.table.close).toHaveBeenCalled();
     });
+  });
+});
+
+describe("TableDataSource gantt", () => {
+  const GANTT_OPTIONS = {
+    x: "Start",
+    xEnd: "End",
+    y: [GANTT_ROW_COLUMN],
+    category: "Task",
+    type: "gantt" as const,
+  };
+
+  it("labels rows with their categories, top down", async () => {
+    const source = new TableDataSource(dh, GANTT_OPTIONS);
+    const rows = makeTable();
+    source.setRowsTable(rows.table);
+    rows.emitViewport(0, [
+      { Task: "Design", [GANTT_ROW_COLUMN]: 0 },
+      { Task: "Build", [GANTT_ROW_COLUMN]: -1 },
+    ]);
+    const { table, emit } = makeTable();
+    source.setTable(table);
+    emit([
+      { Start: 0, End: 4, [GANTT_ROW_COLUMN]: 0 },
+      { Start: 3, End: 9, [GANTT_ROW_COLUMN]: -1 },
+    ]);
+
+    const shape = await source.getShape();
+    expect(shape.series).toEqual([
+      expect.objectContaining({ name: "Task", type: "gantt" }),
+    ]);
+    expect(shape.yAxisLabel).toBe("Task");
+    expect(shape.bounds).toEqual({ xMin: 0, xMax: 9, yMin: -1.5, yMax: 0.5 });
+    expect(shape.yAxisTicks?.(-1.5, 0.5, 2, 10)).toEqual([
+      { value: -1, label: "Build" },
+      { value: 0, label: "Design" },
+    ]);
+    expect(shape.yAxisFormatter?.(-1, 0.01)).toBe("Build");
+    const { data } = await source.requestSeriesData({
+      ...request(9),
+      seriesId: shape.series[0].id,
+    });
+    expect(Array.from(data.xEnd ?? [])).toEqual([4, 9]);
+    source.close();
+    expect(rows.viewport.close).toHaveBeenCalled();
+    expect(rows.table.close).toHaveBeenCalled();
+  });
+
+  it("loads the labels of the rows in view, and numbers the rest", async () => {
+    const source = new TableDataSource(dh, {
+      ...GANTT_OPTIONS,
+      visibleRows: 10,
+      barLabels: true,
+    });
+    const rows = makeTable();
+    source.setRowsTable(rows.table);
+    const { table, emit } = makeTable();
+    source.setTable(table);
+    emit([
+      { Start: 0, End: 4, [GANTT_ROW_COLUMN]: 0 },
+      { Start: 3, End: 9, [GANTT_ROW_COLUMN]: -99_999 },
+    ]);
+    const shape = await source.getShape();
+    // Ten rows from the top, with a row of room for the legend
+    expect(shape.initialViewport).toEqual({
+      xMin: 0,
+      xMax: 9,
+      yMin: -9.5,
+      yMax: 1.5,
+    });
+    expect(shape.series[0].style).toEqual({ barLabels: true });
+
+    // Scrolled far down, the labels around the rows in view are asked for
+    await source.requestSeriesData({
+      ...request(9),
+      seriesId: shape.series[0].id,
+      viewport: { xMin: 0, xMax: 9, yMin: -5020.5, yMax: -4999.5 },
+    });
+    // Rows 4999 to 5021 are in view, so as many again either side load
+    expect(rows.viewport.setViewport).toHaveBeenCalledWith(
+      4976,
+      5044,
+      expect.anything(),
+    );
+    rows.emitViewport(5000, [
+      { Task: "Pour footings", [GANTT_ROW_COLUMN]: -5000 },
+    ]);
+    const format = (await source.getShape()).yAxisFormatter;
+    expect(format?.(-5000, 0.01)).toBe("Pour footings");
+    expect(format?.(-5001, 0.01)).toBe(`Row ${(5002).toLocaleString()}`);
+    source.close();
+  });
+
+  it("splits bars into a series per group, as the groups arrive", async () => {
+    const source = new TableDataSource(dh, {
+      ...GANTT_OPTIONS,
+      by: "Phase",
+      barHeight: 0.6,
+      barHeights: { Plan: 0.3 },
+      colorMap: { Build: "red" },
+    });
+    const { table, emit } = makeTable();
+    source.setTable(table);
+    emit([
+      { Start: 0, End: 4, [GANTT_ROW_COLUMN]: 0, [GANTT_GROUP_COLUMN]: 1 },
+      { Start: 3, End: 9, [GANTT_ROW_COLUMN]: -1, [GANTT_GROUP_COLUMN]: 0 },
+      { Start: 5, End: 6, [GANTT_ROW_COLUMN]: -2, [GANTT_GROUP_COLUMN]: 1 },
+    ]);
+    // Bars wait for their series to be known
+    expect((await source.getShape()).series).toEqual([]);
+
+    const groups = makeTable();
+    source.setGroupsTable(groups.table);
+    groups.emit([
+      { Phase: "Plan", [GANTT_GROUP_COLUMN]: 0 },
+      { Phase: "Build", [GANTT_GROUP_COLUMN]: 1 },
+    ]);
+
+    const shape = await source.getShape();
+    expect(shape.series.map((series) => series.name)).toEqual([
+      "Plan",
+      "Build",
+    ]);
+    // Each series is styled by its value of `by`
+    expect(shape.series.map((series) => series.style)).toEqual([
+      { barHeight: 0.3 },
+      { barHeight: 0.6, color: "red" },
+    ]);
+    const build = await source.requestSeriesData({
+      ...request(9),
+      seriesId: "Build",
+    });
+    expect(Array.from(build.data.x)).toEqual([0, 5]);
+    expect(Array.from(build.data.y)).toEqual([0, -2]);
+    source.close();
+  });
+
+  it("gives every series the one bounds row when downsampling", async () => {
+    const onViewportChange = jest.fn();
+    const source = new TableDataSource(dh, {
+      ...GANTT_OPTIONS,
+      by: "Phase",
+      onViewportChange,
+    });
+    const groups = makeTable();
+    source.setGroupsTable(groups.table);
+    groups.emit([
+      { Phase: "Plan", [GANTT_GROUP_COLUMN]: 0 },
+      { Phase: "Build", [GANTT_GROUP_COLUMN]: 1 },
+    ]);
+    const bounds = makeTable();
+    source.setBoundsTable(bounds.table);
+    bounds.emit([{ XMin: 0, XMax: 100, YMin0: -9.5, YMax0: 0.5 }]);
+
+    const shape = await source.getShape();
+    // Rows past the last, at -9, are not labelled
+    expect(shape.yAxisFormatter?.(-9, 0.01)).toBe("Row 10");
+    expect(shape.yAxisTicks?.(-10.5, 0.5, 2, 20)).toHaveLength(10);
+    expect(shape.series.map((series) => series.bounds)).toEqual([
+      { xMin: 0, xMax: 100, yMin: -9.5, yMax: 0.5 },
+      { xMin: 0, xMax: 100, yMin: -9.5, yMax: 0.5 },
+    ]);
+    await source.requestSeriesData({
+      seriesId: "Plan",
+      viewport: { xMin: 0, xMax: 100, yMin: -9.5, yMax: 0.5 },
+      pixelSize: { width: 100, height: 10 },
+      style: {},
+    });
+    expect(onViewportChange).toHaveBeenCalledWith(
+      expect.objectContaining({ x_bin: 1, y_bin: 1 }),
+    );
+    source.close();
   });
 });
 

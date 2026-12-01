@@ -91,8 +91,8 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 | `gridLineWidth`       | `1`                        | Gridlines                                      |
 | `axisColor`           | `#5b5a5c`                  | Border around the data area                    |
 | `axisLineWidth`       | `1`                        | Border around the data area                    |
-| `tickLabelColor`      | `#c0bfbf`                  | Tick labels                                    |
-| `tickLabelPadding`    | `6`                        | Gap between the data area and its tick labels  |
+| `tickLabelColor`      | `#c0bfbf`                  | Tick labels, and labels beside gantt bars      |
+| `tickLabelPadding`    | `6`                        | Gap between the data area and its tick labels, and between a gantt bar and its label |
 | `legendTextColor`     | `#f0f0ee`                  | Legend labels                                  |
 | `legendSwatchSize`    | `8`                        | Legend color squares                           |
 | `legendItemGap`       | `16`                       | Space between legend entries                   |
@@ -105,15 +105,17 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 | `lineWidth`           | `1.5`                      | `line` and `area` series without an explicit `lineWidth` |
 | `pointSize`           | `5`                        | `scatter` series without an explicit `pointSize` |
 | `areaFillOpacity`     | `0.5`                      | `area` series without an explicit `fill`, which use their line color |
+| `ganttBarHeight`      | `0.8`                      | Height of `gantt` bars without a `barHeight`, as a fraction of their row |
+| `ganttMinBarWidth`    | `1`                        | Narrowest a `gantt` bar is drawn, in pixels    |
 | `tooltipBackgroundColor` | `#403e41`               | Tooltip box and hovered x axis label           |
 | `tooltipTextColor`    | `#f0f0ee`                  | Tooltip box and hovered x axis label text      |
 | `tooltipBorderColor`  | `#5b5a5c`                  | Tooltip box and hovered x axis label border    |
 | `tooltipPadding`      | `6`                        | Space inside the tooltip box and hover labels  |
 | `tooltipOffset`       | `12`                       | Gap between the cursor and the tooltip box     |
 | `hoverMarkerSize`     | `8`                        | Markers on hovered points                      |
-| `hoverGuideWidth`     | `1`                        | Guide lines from hovered points to the axes    |
+| `hoverGuideWidth`     | `1`                        | Guide lines from hovered points to the axes, and the outline of a hovered gantt bar |
 | `hoverGuideDash`      | `[3, 3]`                   | Dash pattern of the hover guide lines          |
-| `hoverDistance`       | `6`                        | How far past a scatter point's edge, or a line's end, still hovers it |
+| `hoverDistance`       | `6`                        | How far past a scatter point's or gantt bar's edge, or a line's end, still hovers it |
 | `margin`              | `16 / 16 / 32 / 56`        | Space around the data area (top/right/bottom/left) for tick labels |
 
 Hovered y values labelled on the y axis are filled with their series' color,

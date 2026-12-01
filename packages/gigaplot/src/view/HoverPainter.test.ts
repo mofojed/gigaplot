@@ -183,3 +183,38 @@ it('labels a value on the axis its series is drawn against', () => {
   expect(labels[0].x).toBeLessThan(50);
   expect(labels[1].x).toBeGreaterThan(250);
 });
+
+it('heads a gantt bar with its row, and lists where it starts and ends', () => {
+  const text = paint({
+    shape: {
+      series: [{ id: 'g', name: 'Build', type: 'gantt' }],
+      yAxisLabel: 'Task',
+      yAxisFormatter: value => `Row ${value}`,
+    },
+    hover: {
+      x: 40,
+      y: 50,
+      points: [
+        {
+          seriesId: 'g',
+          seriesIndex: 0,
+          name: 'Build',
+          type: 'gantt',
+          color: '#74d6e1',
+          x: 30,
+          xEnd: 60,
+          y: 50,
+        },
+      ],
+    },
+  });
+  expect(text).toEqual([
+    'Task: Row 50',
+    'Build',
+    '',
+    'Start',
+    '30.0',
+    'End',
+    '60.0',
+  ]);
+});

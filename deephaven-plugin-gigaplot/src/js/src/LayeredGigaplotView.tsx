@@ -12,6 +12,7 @@ import {
   type PlotLegendPosition,
   type PlotScaleSpec,
   type PlotSeriesType,
+  type PlotWheelBehavior,
 } from "gigaplot";
 import DownsamplingIndicator from "./DownsamplingIndicator";
 import TableDataSource, {
@@ -40,8 +41,21 @@ export interface GigaplotLayerProps {
   /** Asks the server for a new downsampled table, present when downsampling. */
   onViewportChange?: (params: DownsampleParams) => Promise<unknown>;
   x: string;
-  /** Columns of `line`, `scatter`, and `area` series, one series each. */
+  /**
+   * Columns of `line`, `scatter`, and `area` series, one series each, or the
+   * numbered row column of a `gantt` plot.
+   */
   y?: string[] | null;
+  /** Where each bar of a `gantt` plot ends. `x` is where it starts. */
+  xEnd?: string | null;
+  /** The category column of a `gantt` plot, which labels its rows. */
+  category?: string | null;
+  /** A `gantt` plot's categories, with the number of each one's row. */
+  rows?: DhType.WidgetExportedObject | null;
+  /** The column splitting a `gantt` plot into series. */
+  by?: string | null;
+  /** The values of `by`, with the number of each one's series. */
+  groups?: DhType.WidgetExportedObject | null;
   /** Columns of `ohlc` and `candlestick` series, one series per index. */
   open?: string[] | null;
   high?: string[] | null;
@@ -85,12 +99,14 @@ export interface LayeredGigaplotViewProps {
   tooltip?: TooltipProp;
   /** Where to draw the legend. Defaults to over the top of the plot. */
   legendPosition?: PlotLegendPosition;
+  /** What the mouse wheel does: zoom, the default, or pan, which scrolls. */
+  wheel?: PlotWheelBehavior | null;
 }
 
 /** What a layer's source is made from, which recreates it when it changes. */
 type LayerStructure = Omit<
   GigaplotLayerProps,
-  "table" | "viewport" | "bounds" | "onViewportChange"
+  "table" | "viewport" | "bounds" | "onViewportChange" | "rows" | "groups"
 > & { isDownsampled: boolean };
 
 function getLayerStructure({
@@ -98,6 +114,8 @@ function getLayerStructure({
   viewport,
   bounds,
   onViewportChange,
+  rows,
+  groups,
   ...rest
 }: GigaplotLayerProps): LayerStructure {
   return { ...rest, isDownsampled: onViewportChange != null };
@@ -112,12 +130,16 @@ function LayerTables({
   table,
   viewport,
   bounds,
+  rows,
+  groups,
   onError,
 }: {
   source: TableDataSource;
   table?: DhType.WidgetExportedObject;
   viewport?: DownsampleParams;
   bounds?: DhType.WidgetExportedObject;
+  rows?: DhType.WidgetExportedObject | null;
+  groups?: DhType.WidgetExportedObject | null;
   onError: (error: unknown) => void;
 }): null {
   // The viewport arrives in the same document update as its table
@@ -136,8 +158,18 @@ function LayerTables({
     () => source.setBoundsTable.bind(source),
     [source],
   );
+  const setRowsTable = useMemo(
+    () => source.setRowsTable.bind(source),
+    [source],
+  );
+  const setGroupsTable = useMemo(
+    () => source.setGroupsTable.bind(source),
+    [source],
+  );
   useFetchedTable(table, setTable, onError);
   useFetchedTable(bounds, setBoundsTable, onError);
+  useFetchedTable(rows ?? undefined, setRowsTable, onError);
+  useFetchedTable(groups ?? undefined, setGroupsTable, onError);
   return null;
 }
 
@@ -152,6 +184,7 @@ export function LayeredGigaplotView({
   title,
   tooltip,
   legendPosition,
+  wheel,
 }: LayeredGigaplotViewProps): JSX.Element {
   const dh = useApi();
   const [error, setError] = useState<unknown>(null);
@@ -275,6 +308,8 @@ export function LayeredGigaplotView({
           table={layer.table}
           viewport={layer.viewport}
           bounds={layer.bounds}
+          rows={layer.rows}
+          groups={layer.groups}
           onError={handleError}
         />
       ))}
@@ -285,6 +320,7 @@ export function LayeredGigaplotView({
           source={source}
           tooltip={tooltipOptions}
           legendPosition={legendPosition}
+          wheel={wheel ?? undefined}
           onError={handleError}
         />
       )}

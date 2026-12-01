@@ -1,9 +1,12 @@
 import type { SeriesDataRequest } from '../model/PlotDataSource';
 import {
+  GANTT_ROW_HALF_HEIGHT,
   copySeriesPoint,
+  createGanttSeriesData,
   createOhlcSeriesData,
   createSeriesDataLike,
   ensureSeriesCapacity,
+  isGanttSeriesData,
   isOhlcSeriesData,
   type SeriesData,
 } from '../model/PlotTypes';
@@ -344,3 +347,214 @@ export const ohlcDownsampler: Downsampler = (input, request) => {
   // Nothing merged or cut, so the caller can tell the data is complete
   return count === input.length ? input : output;
 };
+
+/**
+ * A `gantt` series with no more than one bar per this many pixels of the plot
+ * area is returned whole, so panning and zooming it needs no new request and
+ * a ticking source can apply its deltas directly.
+ */
+export const GANTT_PIXELS_PER_BAR = 16;
+
+/**
+ * Bars in a row whose gap is less than this many pixels are drawn as one,
+ * since the gap would barely show.
+ */
+const GANTT_MERGE_GAP_PIXELS = 0.5;
+
+/**
+ * Reduces `gantt` series to what can be seen: bars outside the viewport are
+ * dropped, and in each pixel row, bars that overlap, touch, or start in the
+ * same pixel column are merged into one bar over their union. Every pixel a
+ * bar covers stays covered and no gap wider than half a pixel closes, so the
+ * result draws like every bar would.
+ *
+ * Bars are grouped by the pixel row their row falls in, so when rows are
+ * less than a pixel apart, neighbouring rows merge too, and each merged bar
+ * keeps the row of its first bar. Rows are expected a whole number apart, as
+ * a renderer draws them. The input need not be sorted. Bars are binned in the
+ * request's scales. Series without `xEnd`, or with few enough bars, see
+ * {@link GANTT_PIXELS_PER_BAR}, are returned unchanged.
+ */
+export const ganttDownsampler: Downsampler = (input, request) => {
+  const { viewport, pixelSize } = request;
+  const columns = Math.max(1, Math.floor(pixelSize.width));
+  const rows = Math.max(1, Math.floor(pixelSize.height));
+  if (
+    !isGanttSeriesData(input) ||
+    input.length * GANTT_PIXELS_PER_BAR <= columns * rows
+  ) {
+    return input;
+  }
+  const { toX, min: xMin, max: xMax } = getXPlacement(request);
+  const isXLinear = request.xScale == null;
+  const toY = request.yScale?.toPlot ?? identity;
+  const yMin = toY(viewport.yMin);
+  const yMax = toY(viewport.yMax);
+  const xPerPixel = (xMax - xMin) / columns;
+  const yPerPixel = (yMax - yMin) / rows;
+  if (
+    !(xPerPixel > 0) ||
+    !(yPerPixel > 0) ||
+    !Number.isFinite(xPerPixel) ||
+    !Number.isFinite(yPerPixel)
+  ) {
+    return input;
+  }
+
+  // Bars half a row past the top or bottom still reach into view, so each
+  // edge has a bucket of its own for them. Rows are a whole number apart, so
+  // at most one row is in each.
+  const bucketCount = rows + 2;
+  const { x: starts, xEnd: ends, y: rowValues, length } = input;
+  const scratch = getGanttScratch(length);
+  const { buckets, cells } = scratch;
+  const counts = new Int32Array(bucketCount + 1);
+  const yLow = yMin - GANTT_ROW_HALF_HEIGHT;
+  const yHigh = yMax + GANTT_ROW_HALF_HEIGHT;
+  // Each bar's pixel row, and the pixel column it starts in, read in order.
+  // Rows are tested first: zoomed in on a long schedule, nearly every bar is
+  // in a row out of view, and needs nothing more.
+  for (let i = 0; i < length; i += 1) {
+    buckets[i] = -1;
+    const row = toY(rowValues[i]);
+    if (row >= yLow && row <= yHigh) {
+      const start = starts[i];
+      const end = Number.isFinite(ends[i]) ? ends[i] : start;
+      const low = isXLinear ? Math.min(start, end) : toX(Math.min(start, end));
+      const high = isXLinear ? Math.max(start, end) : toX(Math.max(start, end));
+      if (high >= xMin && low <= xMax) {
+        const bucket =
+          Math.min(rows, Math.max(-1, Math.floor((row - yMin) / yPerPixel))) +
+          1;
+        buckets[i] = bucket;
+        counts[bucket + 1] += 1;
+        // Bars starting left of the view all reach into it, so they share
+        // the first column and merge
+        cells[i] = Math.min(
+          columns,
+          Math.max(0, Math.floor((low - xMin) / xPerPixel))
+        );
+      }
+    }
+  }
+  for (let b = 0; b < bucketCount; b += 1) {
+    counts[b + 1] += counts[b];
+  }
+  // Counting sort by pixel row, copying what the merge needs, so it reads
+  // each row's bars in order rather than jumping around the input
+  const { sortedCells, sortedLows, sortedHighs, sortedRows } = scratch;
+  const cursor = counts.slice(0, bucketCount);
+  for (let i = 0; i < length; i += 1) {
+    const bucket = buckets[i];
+    if (bucket >= 0) {
+      const k = cursor[bucket];
+      cursor[bucket] = k + 1;
+      const start = starts[i];
+      const end = Number.isFinite(ends[i]) ? ends[i] : start;
+      sortedCells[k] = cells[i];
+      sortedLows[k] = Math.min(start, end);
+      sortedHighs[k] = Math.max(start, end);
+      sortedRows[k] = rowValues[i];
+    }
+  }
+
+  // Per pixel column of the row: the earliest start, latest end, and the
+  // first bar's row, in data units
+  const cellStart = new Float64Array(columns + 1);
+  const cellEnd = new Float64Array(columns + 1);
+  const cellRow = new Float64Array(columns + 1);
+  const cellUsed = new Uint8Array(columns + 1);
+  const touched = new Int32Array(columns + 1);
+  const output = createGanttSeriesData(Math.min(counts[bucketCount], 1024));
+  let count = 0;
+  const emit = (start: number, end: number, row: number): void => {
+    ensureSeriesCapacity(output, count + 1);
+    output.x[count] = start;
+    output.xEnd[count] = end;
+    output.y[count] = row;
+    count += 1;
+  };
+  const mergeGap = GANTT_MERGE_GAP_PIXELS * xPerPixel;
+
+  for (let b = 0; b < bucketCount; b += 1) {
+    let touchedCount = 0;
+    for (let k = counts[b]; k < counts[b + 1]; k += 1) {
+      const cell = sortedCells[k];
+      const low = sortedLows[k];
+      const high = sortedHighs[k];
+      if (cellUsed[cell] === 0) {
+        cellUsed[cell] = 1;
+        cellStart[cell] = low;
+        cellEnd[cell] = high;
+        cellRow[cell] = sortedRows[k];
+        touched[touchedCount] = cell;
+        touchedCount += 1;
+      } else {
+        if (low < cellStart[cell]) {
+          cellStart[cell] = low;
+        }
+        if (high > cellEnd[cell]) {
+          cellEnd[cell] = high;
+        }
+      }
+    }
+    if (touchedCount > 0) {
+      const used = touched.subarray(0, touchedCount).sort();
+      let runStart = cellStart[used[0]];
+      let runEnd = cellEnd[used[0]];
+      let runRow = cellRow[used[0]];
+      cellUsed[used[0]] = 0;
+      for (let c = 1; c < touchedCount; c += 1) {
+        const cell = used[c];
+        cellUsed[cell] = 0;
+        if (toX(cellStart[cell]) - toX(runEnd) < mergeGap) {
+          if (cellEnd[cell] > runEnd) {
+            runEnd = cellEnd[cell];
+          }
+        } else {
+          emit(runStart, runEnd, runRow);
+          runStart = cellStart[cell];
+          runEnd = cellEnd[cell];
+          runRow = cellRow[cell];
+        }
+      }
+      emit(runStart, runEnd, runRow);
+    }
+  }
+  output.length = count;
+  // Nothing dropped or merged, so the caller can tell the data is complete
+  return count === length ? input : output;
+};
+
+/** Working arrays of {@link ganttDownsampler}, kept between calls. */
+interface GanttScratch {
+  buckets: Int32Array;
+  cells: Int32Array;
+  sortedCells: Int32Array;
+  sortedLows: Float64Array;
+  sortedHighs: Float64Array;
+  sortedRows: Float64Array;
+}
+
+let ganttScratch: GanttScratch | undefined;
+
+/**
+ * Scratch arrays for at least `length` bars. Reused, since a ticking plot
+ * downsamples a series of millions of bars every frame, and allocating these
+ * each time would churn the garbage collector. Downsampling is synchronous,
+ * so no two calls share them at once.
+ */
+function getGanttScratch(length: number): GanttScratch {
+  if (ganttScratch == null || ganttScratch.buckets.length < length) {
+    const capacity = Math.max(length, (ganttScratch?.buckets.length ?? 0) * 2);
+    ganttScratch = {
+      buckets: new Int32Array(capacity),
+      cells: new Int32Array(capacity),
+      sortedCells: new Int32Array(capacity),
+      sortedLows: new Float64Array(capacity),
+      sortedHighs: new Float64Array(capacity),
+      sortedRows: new Float64Array(capacity),
+    };
+  }
+  return ganttScratch;
+}

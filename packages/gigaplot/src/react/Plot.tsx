@@ -6,7 +6,11 @@ import type { PlotScale } from '../scale/PlotScale';
 import type { PlotThemeOverrides } from '../theme/PlotTheme';
 import type { PlotHover, PlotTooltipOptions } from '../view/hover';
 import type { PlotLegendPosition } from '../view/LegendPainter';
-import { PlotView } from '../view/PlotView';
+import {
+  PlotView,
+  type PlotViewOptions,
+  type PlotWheelBehavior,
+} from '../view/PlotView';
 
 export interface PlotProps {
   source: PlotDataSource;
@@ -23,6 +27,16 @@ export interface PlotProps {
   followCssTheme?: boolean;
   /** Enables wheel zoom, drag pan, and double click reset. Defaults to true. */
   interactive?: boolean;
+  /**
+   * What the mouse wheel does: `zoom`, the default, or `pan`, which scrolls
+   * the plot and zooms with ctrl or cmd held. See {@link PlotViewOptions}.
+   */
+  wheel?: PlotWheelBehavior;
+  /**
+   * The region to show first, in data units, in place of all of the data.
+   * Only read when the plot is created.
+   */
+  initialViewport?: Bounds;
   /**
    * Pixelates downsampled data in place while zooming in until the more
    * detailed data fills in, and hatches regions still loading after zooming
@@ -76,6 +90,8 @@ export function Plot({
   theme,
   followCssTheme,
   interactive,
+  wheel,
+  initialViewport,
   smoothZoom,
   tooltip,
   legendPosition,
@@ -111,6 +127,9 @@ export function Plot({
   const themeRef = useRef(theme);
   themeRef.current = theme;
 
+  const initialViewportRef = useRef(initialViewport);
+  initialViewportRef.current = initialViewport;
+
   const tooltipRef = useRef(tooltip);
   tooltipRef.current = tooltip;
 
@@ -135,6 +154,8 @@ export function Plot({
         theme: themeRef.current,
         followCssTheme,
         interactive,
+        wheel,
+        initialViewport: initialViewportRef.current,
         smoothZoom,
         tooltip: tooltipRef.current,
         legendPosition: legendPositionRef.current,
@@ -168,6 +189,7 @@ export function Plot({
       registry,
       followCssTheme,
       interactive,
+      wheel,
       smoothZoom,
     ]
   );

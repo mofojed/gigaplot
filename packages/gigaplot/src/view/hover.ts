@@ -1,11 +1,15 @@
 import {
+  isGanttSeriesData,
   isOhlcSeriesData,
+  type GanttSeriesData,
   type Bounds,
   type PixelSize,
   type PlotSeriesType,
   type PlotShape,
   type SeriesData,
+  type SeriesStyle,
 } from '../model/PlotTypes';
+import { getGanttBarRect } from '../renderers/ganttBars';
 import { isOhlcBarIncreasing } from '../renderers/ohlcBars';
 import { getSeriesColor, type PlotTheme } from '../theme/PlotTheme';
 
@@ -80,8 +84,14 @@ export interface PlotHoverPoint {
    * decreasing color.
    */
   color: string;
+  /** The point's x, or where a gantt bar starts. */
   x: number;
-  /** Where the point is drawn: the value, a bar's close, or the top of a stacked area. */
+  /** Where a `gantt` bar ends. Its row is `y`. */
+  xEnd?: number;
+  /**
+   * Where the point is drawn: the value, a bar's close, the top of a stacked
+   * area, or a gantt bar's row.
+   */
   y: number;
   /**
    * The series' own value, when it is not `y`. A stacked area is drawn at
@@ -100,7 +110,7 @@ export interface PlotHoverPoint {
 
 /** True for series that snap to the cursor's x rather than needing a hit. */
 export function isSnappingSeriesType(type: PlotSeriesType): boolean {
-  return type !== 'scatter';
+  return type !== 'scatter' && type !== 'gantt';
 }
 
 /** What the cursor is over. */
@@ -200,6 +210,54 @@ function findScatterPoint(
   return best;
 }
 
+/**
+ * The gantt bar under the cursor, or else the nearest within `radius`
+ * pixels, as drawn: grown to its least size. Of bars equally near, the last,
+ * which is drawn on top, wins. Its distance, squared in pixels, is written
+ * to `distanceOut`.
+ */
+function findGanttBar(
+  data: GanttSeriesData,
+  cursorX: number,
+  cursorY: number,
+  xPerPixel: number,
+  yPerPixel: number,
+  radius: number,
+  theme: PlotTheme,
+  style: SeriesStyle | undefined,
+  distanceOut: { value: number }
+): number {
+  let best = -1;
+  let bestDistance = Infinity;
+  for (let i = 0; i < data.length; i += 1) {
+    const rect = getGanttBarRect(
+      data.x[i],
+      data.xEnd[i],
+      data.y[i],
+      theme,
+      xPerPixel,
+      yPerPixel,
+      style
+    );
+    if (rect != null) {
+      const dx =
+        Math.max(rect.xMin - cursorX, 0, cursorX - rect.xMax) / xPerPixel;
+      const dy =
+        Math.max(rect.yMin - cursorY, 0, cursorY - rect.yMax) / yPerPixel;
+      if (dx <= radius && dy <= radius) {
+        const distance = dx * dx + dy * dy;
+        if (distance <= bestDistance) {
+          best = i;
+          bestDistance = distance;
+        }
+      }
+    }
+  }
+  // eslint-disable-next-line no-param-reassign
+  distanceOut.value = bestDistance;
+  return best;
+}
+
 function getPointColor(
   theme: PlotTheme,
   data: SeriesData,
@@ -218,7 +276,8 @@ function getPointColor(
 /**
  * Finds what the cursor is over. Line and bar series snap to the cursor's x,
  * so every one is reported wherever the cursor is along it. Scatter series
- * are only reported when the cursor is over one of their points.
+ * are only reported when the cursor is over one of their points, and gantt
+ * series when it is over, or within `hoverDistance` of, one of their bars.
  */
 export function findHover({
   shape,
@@ -258,6 +317,11 @@ export function findHover({
   const { x, y } = primary;
 
   const points: PlotHoverPoint[] = [];
+  // Gantt bars of every series compete, so a bar in the next row of another
+  // series is not listed with the one under the cursor
+  const ganttDistance = { value: Infinity };
+  const ganttDistances = new Map<PlotHoverPoint, number>();
+  let nearestGantt = Infinity;
   for (let i = 0; i < shape.series.length; i += 1) {
     const descriptor = shape.series[i];
     const data = getSeriesData(descriptor.id);
@@ -265,17 +329,39 @@ export function findHover({
       const seriesViewport = seriesViewports?.get(descriptor.id);
       const at = seriesViewport != null ? locate(seriesViewport) : primary;
       const { xPerPixel, yPerPixel } = at;
-      const index = isSnappingSeriesType(descriptor.type)
-        ? findLinePoint(data, at.x, at.y, theme.hoverDistance * xPerPixel)
-        : findScatterPoint(
-            data,
-            at.x,
-            at.y,
-            xPerPixel,
-            yPerPixel,
-            (descriptor.style?.pointSize ?? theme.pointSize) / 2 +
-              theme.hoverDistance
-          );
+      let index: number;
+      if (descriptor.type === 'gantt') {
+        index = isGanttSeriesData(data)
+          ? findGanttBar(
+              data,
+              at.x,
+              at.y,
+              xPerPixel,
+              yPerPixel,
+              theme.hoverDistance,
+              theme,
+              descriptor.style,
+              ganttDistance
+            )
+          : -1;
+      } else if (isSnappingSeriesType(descriptor.type)) {
+        index = findLinePoint(
+          data,
+          at.x,
+          at.y,
+          theme.hoverDistance * xPerPixel
+        );
+      } else {
+        index = findScatterPoint(
+          data,
+          at.x,
+          at.y,
+          xPerPixel,
+          yPerPixel,
+          (descriptor.style?.pointSize ?? theme.pointSize) / 2 +
+            theme.hoverDistance
+        );
+      }
       if (index >= 0) {
         const point: PlotHoverPoint = {
           seriesId: descriptor.id,
@@ -300,11 +386,20 @@ export function findHover({
           point.high = data.high[index];
           point.low = data.low[index];
         }
+        if (isGanttSeriesData(data) && descriptor.type === 'gantt') {
+          const end = data.xEnd[index];
+          point.xEnd = Number.isFinite(end) ? end : point.x;
+          ganttDistances.set(point, ganttDistance.value);
+          nearestGantt = Math.min(nearestGantt, ganttDistance.value);
+        }
         points.push(point);
       }
     }
   }
-  return points.length > 0 ? { x, y, points } : undefined;
+  const nearest = points.filter(
+    point => (ganttDistances.get(point) ?? nearestGantt) <= nearestGantt
+  );
+  return nearest.length > 0 ? { x, y, points: nearest } : undefined;
 }
 
 /** True if both hovers are over the same points, wherever the cursor is. */
@@ -322,6 +417,7 @@ export function hoverPointsEqual(
       return (
         point.seriesId === other.seriesId &&
         point.x === other.x &&
+        point.xEnd === other.xEnd &&
         point.y === other.y &&
         point.color === other.color
       );

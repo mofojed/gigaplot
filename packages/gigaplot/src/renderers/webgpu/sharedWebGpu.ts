@@ -3,6 +3,7 @@ import Log from '@deephaven/log';
 import {
   AREA_FILL_SHADER,
   AREA_LINE_SHADER,
+  GANTT_SHADER,
   LINE_SHADER,
   OHLC_SHADER,
   SCATTER_SHADER,
@@ -27,6 +28,8 @@ export interface SharedWebGpu {
   /** The bind group layout plus the fill uniforms at binding 2. */
   fillBindGroupLayout: GPUBindGroupLayout;
   areaFillPipeline: GPURenderPipeline;
+  /** Draws `gantt` bars. */
+  ganttPipeline: GPURenderPipeline;
   /** Writes the depth of the opaque part of `scatter3d` points, and no color. */
   scatter3DDepthPipeline: GPURenderPipeline;
   /** Draws `scatter3d` points, depth tested against what the depth pass wrote. */
@@ -156,6 +159,7 @@ function createPipelines(
     areaLinePipeline: createPipeline(AREA_LINE_SHADER),
     fillBindGroupLayout,
     areaFillPipeline: createPipeline(AREA_FILL_SHADER, fillLayout),
+    ganttPipeline: createPipeline(GANTT_SHADER),
     scatter3DDepthPipeline: createPipeline(
       SCATTER_3D_SHADER,
       layout,

@@ -305,6 +305,13 @@ export class LayeredDataSource extends AbstractPlotDataSource {
       xAxisSide: xSide === 'top' || xSide === 'bottom' ? xSide : defaultXSide,
       yAxisSide: ySide === 'left' || ySide === 'right' ? ySide : defaultYSide,
       ...(axes.length > 0 ? { axes } : {}),
+      // Only a layer on the primary axes starts in their units
+      initialViewport: shapes.find(
+        (shape, index) =>
+          shape?.initialViewport != null &&
+          toId(xIds[index]) === PRIMARY_X_AXIS &&
+          toId(yIds[index]) === PRIMARY_Y_AXIS
+      )?.initialViewport,
     };
   }
 

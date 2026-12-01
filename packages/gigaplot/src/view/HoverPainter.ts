@@ -6,6 +6,7 @@ import {
   type PlotAxisSide,
   type PlotShape,
 } from '../model/PlotTypes';
+import { getGanttBarRect } from '../renderers/ganttBars';
 import { formatValue } from '../scale/ticks';
 import { parseColor } from '../theme/parseColor';
 import type { PlotTheme } from '../theme/PlotTheme';
@@ -86,6 +87,15 @@ interface Box {
  */
 function isSameColumn(a: number, b: number): boolean {
   return Math.abs(a - b) < 1;
+}
+
+/** True for a hovered `gantt` bar, which spans from `x` to `xEnd`. */
+function isGanttPoint(point: PlotHoverPoint): boolean {
+  return point.xEnd != null;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 function relativeLuminance(color: string): number {
@@ -180,15 +190,30 @@ export class HoverPainter {
     if (hover == null || hover.points.length === 0 || !(xSpan > 0)) {
       return;
     }
-    // Lines snap to their nearest point, which may sit just outside the view
+    // Lines snap to their nearest point, which may sit just outside the
+    // view. A gantt bar under the cursor is in view even if its start is not,
+    // so it is placed at its start or row as near as the view allows.
     const visible = hover.points
-      .map((point): VisiblePoint => ({
-        point,
-        x: HoverPainter.toScreenX(input, point, point.x),
-        y: HoverPainter.toScreenY(input, point, point.y),
-        xAxis: HoverPainter.getAxis(input, point.xAxis ?? PRIMARY_X_AXIS, 'x'),
-        yAxis: HoverPainter.getAxis(input, point.yAxis ?? PRIMARY_Y_AXIS, 'y'),
-      }))
+      .map((point): VisiblePoint => {
+        const x = HoverPainter.toScreenX(input, point, point.x);
+        const y = HoverPainter.toScreenY(input, point, point.y);
+        const isGantt = isGanttPoint(point);
+        return {
+          point,
+          x: isGantt ? clamp(x, area.left, area.left + area.width) : x,
+          y: isGantt ? clamp(y, area.top, area.top + area.height) : y,
+          xAxis: HoverPainter.getAxis(
+            input,
+            point.xAxis ?? PRIMARY_X_AXIS,
+            'x'
+          ),
+          yAxis: HoverPainter.getAxis(
+            input,
+            point.yAxis ?? PRIMARY_Y_AXIS,
+            'y'
+          ),
+        };
+      })
       .filter(
         ({ x, y }) =>
           x >= area.left &&
@@ -360,20 +385,65 @@ export class HoverPainter {
     context.restore();
   }
 
-  private paintMarkers(
-    { theme }: HoverPaintInput,
-    visible: VisiblePoint[]
+  /**
+   * Outlines a hovered gantt bar, as drawn, in the tooltip's text color so it
+   * stands out from bars of any color around it.
+   */
+  private paintGanttMarker(
+    input: HoverPaintInput,
+    point: PlotHoverPoint
   ): void {
     const context = this.context as CanvasRenderingContext2D;
+    const { area, theme } = input;
+    const { xMin, xMax, yMin, yMax } = HoverPainter.getViewport(input, point);
+    const rect = getGanttBarRect(
+      point.x,
+      point.xEnd ?? point.x,
+      point.y,
+      theme,
+      (xMax - xMin) / area.width,
+      (yMax - yMin) / area.height,
+      input.shape.series.find(series => series.id === point.seriesId)?.style
+    );
+    if (rect == null) {
+      return;
+    }
+    const left = HoverPainter.toScreenX(input, point, rect.xMin);
+    const right = HoverPainter.toScreenX(input, point, rect.xMax);
+    const top = HoverPainter.toScreenY(input, point, rect.yMax);
+    const bottom = HoverPainter.toScreenY(input, point, rect.yMin);
+    context.save();
+    context.beginPath();
+    context.rect(area.left, area.top, area.width, area.height);
+    context.clip();
+    context.strokeStyle = theme.tooltipTextColor;
     context.lineWidth = theme.hoverGuideWidth;
-    context.strokeStyle = theme.plotBackgroundColor;
+    const inset = theme.hoverGuideWidth / 2;
+    context.strokeRect(
+      left - inset,
+      top - inset,
+      right - left + theme.hoverGuideWidth,
+      bottom - top + theme.hoverGuideWidth
+    );
+    context.restore();
+  }
+
+  private paintMarkers(input: HoverPaintInput, visible: VisiblePoint[]): void {
+    const context = this.context as CanvasRenderingContext2D;
+    const { theme } = input;
     for (let i = 0; i < visible.length; i += 1) {
       const { point, x, y } = visible[i];
-      context.fillStyle = point.color;
-      context.beginPath();
-      context.arc(x, y, theme.hoverMarkerSize / 2, 0, Math.PI * 2);
-      context.fill();
-      context.stroke();
+      if (isGanttPoint(point)) {
+        this.paintGanttMarker(input, point);
+      } else {
+        context.lineWidth = theme.hoverGuideWidth;
+        context.strokeStyle = theme.plotBackgroundColor;
+        context.fillStyle = point.color;
+        context.beginPath();
+        context.arc(x, y, theme.hoverMarkerSize / 2, 0, Math.PI * 2);
+        context.fill();
+        context.stroke();
+      }
     }
   }
 
@@ -522,7 +592,9 @@ export class HoverPainter {
   /**
    * Lists the hovered values beside the cursor, flipping to its left near the
    * right edge. The x of the lines snapped to the cursor heads the box. Any
-   * point off that x, such as a scatter point, lists both of its values.
+   * point off that x, such as a scatter point, lists both of its values. A
+   * gantt bar is headed by its row, unless a line heads the box, and lists
+   * where it starts and ends.
    */
   private paintBox(
     input: HoverPaintInput,
@@ -551,18 +623,41 @@ export class HoverPainter {
       ) ??
       points.find(point => isSnappingSeriesType(point.type)) ??
       points[0];
-    const headerX = this.formatX(input, headerPoint, headerPoint.x);
-    const headerLabel = HoverPainter.getAxis(
-      input,
-      getXAxisId(headerPoint),
-      'x'
-    ).label;
+    const isHeaderRow = isGanttPoint(headerPoint);
+    const getYAxisId = (point: PlotHoverPoint): string =>
+      point.yAxis ?? PRIMARY_Y_AXIS;
+    const headerValue = isHeaderRow
+      ? this.formatY(input, headerPoint, headerPoint.y)
+      : this.formatX(input, headerPoint, headerPoint.x);
+    const headerLabel = isHeaderRow
+      ? HoverPainter.getAxis(input, getYAxisId(headerPoint), 'y').label
+      : HoverPainter.getAxis(input, getXAxisId(headerPoint), 'x').label;
     const header =
       headerLabel != null && headerLabel !== ''
-        ? `${headerLabel}: ${headerX}`
-        : headerX;
+        ? `${headerLabel}: ${headerValue}`
+        : headerValue;
     const rows: TooltipRow[] = [];
+    const addGanttRows = (point: PlotHoverPoint): void => {
+      const isInHeaderRow =
+        isHeaderRow &&
+        getYAxisId(point) === getYAxisId(headerPoint) &&
+        point.y === headerPoint.y;
+      rows.push({
+        color: point.color,
+        name: point.name,
+        value: isInHeaderRow ? '' : this.formatY(input, point, point.y),
+      });
+      rows.push({ name: 'Start', value: this.formatX(input, point, point.x) });
+      rows.push({
+        name: 'End',
+        value: this.formatX(input, point, point.xEnd ?? point.x),
+      });
+    };
     const addRows = (point: PlotHoverPoint): void => {
+      if (isGanttPoint(point)) {
+        addGanttRows(point);
+        return;
+      }
       const isHeaderX =
         getXAxisId(point) === getXAxisId(headerPoint) &&
         isSameColumn(toX(point), toX(headerPoint));

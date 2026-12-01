@@ -15,7 +15,7 @@ The `src` directory contains the Python and JavaScript code for the plugin.
 Within the `src` directory, the deephaven_plugin_gigaplot directory contains the Python code, and the `js` directory contains the JavaScript code.
 
 The Python files have the following structure:  
-`gigaplot.py` defines the `line`, `scatter`, `area`, `ohlc`, and `candlestick` plots, and `layer`, which draws them together. Each is a `Plot` of layers, which renders the element that maps to the `GigaplotView` React element. For each layer, it holds the viewport as state and downsamples the layer's table for it. It also defines `scatter3d` and `line3d`, which send the whole table, since 3D plots are not downsampled.  
+`gigaplot.py` defines the `line`, `scatter`, `area`, `ohlc`, `candlestick`, and `gantt` plots, and `layer`, which draws them together. Each is a `Plot` of layers, which renders the element that maps to the `GigaplotView` React element. For each layer, it holds the viewport as state and downsamples the layer's table for it. It also defines `scatter3d` and `line3d`, which send the whole table, since 3D plots are not downsampled.  
 `downsample.py` turns a table into a smaller table that draws the same at a given viewport and resolution.  
 `scales.py` defines the axis scales, such as `log_scale` and `calendar_scale`, and the formulas the server bins by.  
 `register.py` registers the plugin with Deephaven.
@@ -161,7 +161,7 @@ For a tour of everything below in one `deephaven.ui` dashboard, with live market
 
 ![The showcase dashboard with other tabs open: a 6 million point galaxy, the Lorenz attractor in 3D, venue share as a percent stacked area, and growth on a log axis](./_assets/showcase-dashboard-tabs.png)
 
-There is a function per plot type, like `deephaven.plot.express`: `gp.line`, `gp.scatter`, `gp.area`, `gp.ohlc`, and `gp.candlestick`, and in 3D `gp.scatter3d` and `gp.line3d`. They share the options below, except where [3D plots](#3d-plots) say otherwise. 2D plots also take `x_scale` and `y_scale`, for [market hours and other scales](#market-hours-and-other-scales), and `x_axis` and `y_axis`, to [layer them](#layers-and-twin-axes) with `gp.layer`.
+There is a function per plot type, like `deephaven.plot.express`: `gp.line`, `gp.scatter`, `gp.area`, `gp.ohlc`, `gp.candlestick`, and `gp.gantt`, and in 3D `gp.scatter3d` and `gp.line3d`. They share the options below, except where [3D plots](#3d-plots) say otherwise. 2D plots also take `x_scale` and `y_scale`, for [market hours and other scales](#market-hours-and-other-scales), and `x_axis` and `y_axis`, to [layer them](#layers-and-twin-axes) with `gp.layer`.
 
 Numeric and `Instant` columns are supported.
 `Instant` values keep full nanosecond precision, and their axis is labelled with dates in the time zone and date time format from your workspace settings, including any format rule for the column. The labels show more fractional seconds when you zoom in far enough to need them.
@@ -325,6 +325,52 @@ ticks_plot = gp.candlestick(ticks, x="Timestamp", open="Price", high="Price", lo
 ```
 
 When there are more bars than fit, neighbouring bars are combined into longer periods, so bars stay 4 to 8 pixels apart: each combined bar has the first open, the highest high, the lowest low, and the last close of the bars it covers. Zoom in and the original bars come back.
+
+### Gantt plots
+
+`gp.gantt` plots each row of a table as a bar from `x_start` to `x_end`, in a row for its `y` category, like `dx.timeline`: the tasks of a project, or the jobs on a cluster's machines. Categories are rows from the top down in the order they first appear, and labelled with their values. Pass `by` to split the bars into a series per value of a column, each in its own color. Rows can be in any order, a null end draws a milestone at the start, and the columns can be numbers or `Instant`s.
+
+```python
+from deephaven import empty_table, time_table
+import deephaven_plugin_gigaplot as gp
+
+tasks = empty_table(6).update([
+    "Task = new String[]{`Kickoff`, `Design`, `API`, `Client`, `Tests`, `Launch`}[i]",
+    "Phase = new String[]{`Plan`, `Design`, `Build`, `Build`, `Test`, `Launch`}[i]",
+    "Start = '2026-03-02T00:00:00Z' + new long[]{0, 1, 6, 9, 14, 20}[i] * DAY",
+    "End = Start + new long[]{1, 5, 8, 9, 6, 1}[i] * DAY",
+])
+plan_plot = gp.gantt(tasks, x_start="Start", x_end="End", y="Task", by="Phase", title="Project plan")
+
+# A million jobs on 3,000 machines, two weeks of an hour each
+jobs = empty_table(1_000_000).update([
+    "Machine = `node-` + (ii % 3000)",
+    "Start = '2026-03-02T00:00:00Z' + (long) (ii / 3000) * HOUR + (ii * 7919 % 900) * SECOND",
+    "End = Start + (5 + ii * 104729 % 50) * MINUTE",
+    "Kind = (ii % 37 == 0) ? `Failed` : `Done`",
+])
+jobs_plot = gp.gantt(jobs, x_start="Start", x_end="End", y="Machine", by="Kind")
+
+# Ticking: bars appear as rows arrive
+live = time_table("PT0.1s").update([
+    "Machine = `worker-` + (ii % 40)",
+    "End = Timestamp + (200 + ii * 37 % 1500) * MILLI",
+])
+live_plot = gp.gantt(live, x_start="Timestamp", x_end="End", y="Machine")
+```
+
+Hovering a bar outlines it and lists its category, start, and end. Downsampling merges the bars each pixel row covers, so a plot of millions of bars sends only what fits on screen, and zooming in brings the bars back. Each gantt plot numbers its own rows, so gantt plots layered with `gp.layer` should each draw against a y axis of their own.
+
+For a bar per row, like a project schedule, pass a unique key as `y` and the names to show as `y_label`, since names can repeat, and `bar_labels=True` to label each bar beside its end. `visible_rows` and `visible_span` open the plot on its first rows and the start of its time, and `wheel="pan"` scrolls down through the rows, and across with shift, while ctrl or cmd zooms. `bar_height` and `color_discrete_map` take a value, or a dict by value of `by`, such as thin grey summary rows. Only the labels of the rows around those in view are sent to the browser, so a schedule can have millions of rows. [examples/gantt_schedule.py](examples/gantt_schedule.py) builds a million row construction schedule this way:
+
+```python
+schedule_plot = gp.gantt(
+    schedule, x_start="Start", x_end="End", y="Id", y_label="Label", by="Kind",
+    bar_labels=True, bar_height={"Summary": 0.3}, color_discrete_map={"Summary": "#8f8f8f"},
+    visible_rows=30, visible_span="P21D", wheel="pan",
+    x_scale=gp.calendar_scale(time_zone="UTC", sessions=[("08:00", "17:00")]),
+)
+```
 
 ### Layers and twin axes
 
@@ -568,13 +614,14 @@ Zoom in on `prices_plot` and the detail fills in down to individual seconds. Whi
 
 Each plot keeps its viewport in `deephaven.ui` state. The client reports the viewport and size it needs drawn, and the component re-renders with a downsampled table for it, which is all the client subscribes to:
 
-1. A one row table of the full extent, from `bounds`, sets the initial viewport. For areas, `area_bounds` also includes zero.
+1. A one row table of the full extent, from `bounds`, sets the initial viewport. For areas, `area_bounds` also includes zero, and for gantt plots `gantt_bounds` spans the earliest start to the latest end, and every row. A gantt plot's rows and series are numbered on the server, with `update_by` so a ticking table numbers new categories after the rest, and their tables are sent alongside to label the rows and name the series.
 2. The client sends the x range and bin width, rounded to powers of two. Small pans and zooms reuse the current table, and the range has a margin so panning stays covered while the next table loads.
 3. `downsample` filters the table to the range and aggregates it per bin:
    - Lines keep the first, minimum, maximum, and last value in each bin, with bins at most a pixel wide. This draws the same line as every point would.
    - Areas are downsampled like lines. Stacked areas are summed first, so each column holds the running total, and every total keeps the same rows, so each area meets the one below it exactly.
    - Scatter keeps one point per grid cell of up to 3 pixels, so dense regions send far fewer rows than points.
    - OHLC and candlestick bars are resampled into one bar per bin of 4 to 8 pixels, with the first open, highest high, lowest low, and last close.
+   - Gantt bars are binned by pixel row and the pixel column they start in, keeping the earliest start and latest end of each bin, then bins in a row that overlap or come within half a pixel are merged into one bar, so a busy row is a handful of bars however many it holds.
 4. The client keeps drawing the old table until the new one has data, then swaps it in. A small "Downsampling…" status with a spinner shows in the bottom right of the plot while it waits.
 
 Downsampled tables are aggregations, so a ticking source keeps them ticking. The zoomed out view of a live table follows new rows without new queries until the range has grown enough to need a coarser table.
@@ -582,15 +629,15 @@ Downsampled tables are aggregations, so a ticking source keeps them ticking. The
 The downsampling functions can be used on their own to get a reduced table:
 
 ```python
-from deephaven_plugin_gigaplot import downsample_line, downsample_ohlc, downsample_scatter
+from deephaven_plugin_gigaplot import downsample_gantt, downsample_line, downsample_ohlc, downsample_scatter
 
 # At most 4 rows per 10,000 rows of x, from x = 1,000,000 to 2,000,000
 reduced = downsample_line(waves, "X", ["Signal", "Envelope"], x_bin=10_000, x_range=(1_000_000, 2_000_000))
 ```
 
-Pass your own algorithm as `downsample`. It receives the table, the x column, the value columns, and a `Viewport` dict with `x_min`, `x_max`, and `x_bin`, plus `y_min`, `y_max`, and `y_bin` for scatter plots. The value columns are the y columns, holding running totals for stacked areas, or for OHLC and candlestick plots, the open, high, low, and close columns of each series in turn. A column used for more than one of those is passed as an alias of its own, so each can be aggregated differently. It should return a table with the same x and value columns. Define it outside the component so it is not recreated on each render.
+Pass your own algorithm as `downsample`. It receives the table, the x column, the value columns, and a `Viewport` dict with `x_min`, `x_max`, and `x_bin`, plus `y_min`, `y_max`, and `y_bin` for scatter and gantt plots. The value columns are the y columns, holding running totals for stacked areas, or for OHLC and candlestick plots, the open, high, low, and close columns of each series in turn. For gantt plots, `x` is the start column, and the value columns are the end column, the row column, and the series column when split with `by`, which the result must keep. A column used for more than one of those is passed as an alias of its own, so each can be aggregated differently. It should return a table with the same x and value columns. Define it outside the component so it is not recreated on each render.
 
-On an axis with a scale, `x_bin` and `y_bin` are in positions on the scale, while the ranges stay in column units. The viewport passed to your downsampler holds the scales as `x_scale` and `y_scale`; pass them on to `downsample_line`, `downsample_ohlc`, or `downsample_scatter`, which bin by position, or use `Scale.position` for the formula of a column's position.
+On an axis with a scale, `x_bin` and `y_bin` are in positions on the scale, while the ranges stay in column units. The viewport passed to your downsampler holds the scales as `x_scale` and `y_scale`; pass them on to `downsample_line`, `downsample_ohlc`, `downsample_scatter`, or `downsample_gantt`, which bin by position, or use `Scale.position` for the formula of a column's position.
 
 For an `Instant` column, the viewport values are nanoseconds since an origin, which is given in epoch nanoseconds as an integer `x_origin` or `y_origin`. Subtract it from `epochNanos(column)` as a `long` before converting to `double`, so values keep nanosecond precision. `downsample_line`, `downsample_ohlc`, and `downsample_scatter` take the same origins as `x_origin` and `y_origin` arguments.
 

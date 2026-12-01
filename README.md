@@ -12,8 +12,8 @@ rows.
 
 gigaplot draws with WebGPU, and falls back to Canvas 2D where WebGPU is not
 available. Sources and renderers can be swapped, and the library does not depend
-on Deephaven. It supports scatter, line, area, OHLC, and candlestick plots in
-2D, and scatter and line plots in 3D. 2D axes can use log, exponential, power,
+on Deephaven. It supports scatter, line, area, OHLC, candlestick, and gantt
+plots in 2D, and scatter and line plots in 3D. 2D axes can use log, exponential, power,
 or business calendar scales, and plots can be layered, with a second y axis on
 the right or a second x axis along the top.
 
