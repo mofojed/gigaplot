@@ -132,7 +132,9 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 `;
 
-const LINE = /* wgsl */ `
+// A segment from start to end, in grid pixels, as an antialiased quad with
+// rounded ends
+const SEGMENT = /* wgsl */ `
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
   @location(0) grid: vec2<f32>,
@@ -140,14 +142,7 @@ struct VertexOutput {
   @location(2) @interpolate(flat) end: vec2<f32>,
 };
 
-@vertex
-fn vertexMain(
-  @builtin(vertex_index) vertexIndex: u32,
-  @builtin(instance_index) instanceIndex: u32
-) -> VertexOutput {
-  let start = toGrid(point(instanceIndex));
-  let end = toGrid(point(instanceIndex + 1u));
-
+fn segmentVertex(start: vec2<f32>, end: vec2<f32>, vertexIndex: u32) -> VertexOutput {
   var direction = end - start;
   let segmentLength = length(direction);
   direction = select(vec2<f32>(1.0, 0.0), direction / segmentLength, segmentLength > 1e-6);
@@ -180,6 +175,20 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
     discard;
   }
   return vec4<f32>(uniforms.color.rgb * alpha, alpha);
+}
+`;
+
+const LINE = /* wgsl */ `${SEGMENT}
+@vertex
+fn vertexMain(
+  @builtin(vertex_index) vertexIndex: u32,
+  @builtin(instance_index) instanceIndex: u32
+) -> VertexOutput {
+  return segmentVertex(
+    toGrid(point(instanceIndex)),
+    toGrid(point(instanceIndex + 1u)),
+    vertexIndex
+  );
 }
 `;
 
@@ -483,5 +492,120 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
     discard;
   }
   return vec4<f32>(uniforms.color.rgb * alpha, alpha);
+}
+`;
+
+/**
+ * Values of a `choropleth` region at or below this have none, and are drawn
+ * in the missing color. WGSL does not reliably keep NaN checks, so NaN is
+ * replaced with it on upload.
+ */
+export const REGION_MISSING_VALUE = -3.0e38;
+
+/** Values at or above this hide their region, such as rows past the data. */
+export const REGION_HIDDEN_VALUE = 3.0e38;
+
+/**
+ * Fills the regions of a `choropleth`, as triangles whose vertices carry
+ * their region, colored by the region's value on a color scale of up to 16
+ * stops. Triangles are not antialiased: the outlines drawn over them hide
+ * their edges.
+ */
+export const REGION_FILL_SHADER = /* wgsl */ `${SHARED}
+struct ColorScale {
+  colors: array<vec4<f32>, 16>,
+  offsets: array<vec4<f32>, 4>,
+  // (stop count, value at offset 0, value at offset 1, opacity)
+  range: vec4<f32>,
+  // Not premultiplied, like the stops
+  missing: vec4<f32>,
+};
+
+@group(0) @binding(1) var<storage, read> values: array<f32>;
+@group(0) @binding(2) var<uniform> scale: ColorScale;
+
+struct VertexOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) @interpolate(flat) color: vec4<f32>,
+};
+
+fn stopOffset(index: u32) -> f32 {
+  return scale.offsets[index / 4u][index % 4u];
+}
+
+fn sampleScale(offset: f32) -> vec4<f32> {
+  let count = u32(scale.range.x);
+  var color = scale.colors[0];
+  for (var i = 1u; i < count; i = i + 1u) {
+    let previous = stopOffset(i - 1u);
+    let next = stopOffset(i);
+    if (offset >= next) {
+      color = scale.colors[i];
+    } else {
+      if (offset > previous) {
+        color = mix(scale.colors[i - 1u], scale.colors[i], (offset - previous) / (next - previous));
+      }
+      break;
+    }
+  }
+  return color;
+}
+
+@vertex
+fn vertexMain(
+  @location(0) position: vec2<f32>,
+  @location(1) region: u32
+) -> VertexOutput {
+  var output: VertexOutput;
+  let value = values[region];
+  if (value >= 1e38) {
+    // Every corner at one point outside clip space draws nothing
+    output.position = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    output.color = vec4<f32>(0.0);
+    return output;
+  }
+  let span = vec2<f32>(
+    uniforms.viewport.y - uniforms.viewport.x,
+    uniforms.viewport.w - uniforms.viewport.z
+  );
+  output.position = vec4<f32>((position - uniforms.viewport.xz) / span * 2.0 - 1.0, 0.0, 1.0);
+  var color = scale.missing;
+  if (value > -1e38) {
+    let offset = (value - scale.range.y) / (scale.range.z - scale.range.y);
+    color = sampleScale(clamp(offset, 0.0, 1.0));
+  }
+  output.color = color;
+  return output;
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
+  let alpha = input.color.a * scale.range.w;
+  return vec4<f32>(input.color.rgb * alpha, alpha);
+}
+`;
+
+/**
+ * Outlines the regions of a `choropleth`, an instanced segment per edge,
+ * read as a `vec4<f32>` of its ends.
+ */
+export const REGION_BORDER_SHADER = /* wgsl */ `${SHARED}
+@group(0) @binding(1) var<storage, read> edges: array<vec4<f32>>;
+${SEGMENT.replace(
+  'let alpha = coverage(length(relative - segment * along));',
+  // Exactly how much of the pixel the outline covers, as a canvas draws it,
+  // since outlines are often thinner than a pixel and feathering thickens them
+  `let distance = length(relative - segment * along);
+  let halfWidth = uniforms.size * 0.5;
+  let alpha = uniforms.color.a
+    * clamp(min(distance + 0.5, halfWidth) - max(distance - 0.5, -halfWidth), 0.0, 1.0);`
+)}
+@vertex
+fn vertexMain(
+  @builtin(vertex_index) vertexIndex: u32,
+  @builtin(instance_index) instanceIndex: u32
+) -> VertexOutput {
+  let edge = edges[instanceIndex];
+  return segmentVertex(toGrid(edge.xy), toGrid(edge.zw), vertexIndex);
 }
 `;

@@ -184,3 +184,12 @@ it('starts where its first layer on the primary axes starts', async () => {
     { xMin: 2, xMax: 3, yMin: 2, yMax: 3 },
   ]);
 });
+
+it('keeps the aspect ratio of a layer, such as a map under points', async () => {
+  const source = new LayeredDataSource([
+    { source: makeSource('points', [1, 2]) },
+    { source: makeSource('map', [3, 4], { aspectRatio: 1 }) },
+  ]);
+
+  expect((await source.getShape()).aspectRatio).toBe(1);
+});

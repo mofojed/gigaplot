@@ -17,11 +17,13 @@ November 2026.
 | `ohlc`          | `dx.ohlc`        |
 | `candlestick`   | `dx.candlestick` |
 | `gantt`         | `dx.timeline`    |
+| `choropleth`    | `px.choropleth`  |
 | `scatter3d`     | `dx.scatter_3d`  |
 | `line3d`        | `dx.line_3d`     |
 
-Other dx plot types (bar, histogram, box, pie, maps, and so on) are out of
-scope here.
+Other dx plot types (bar, histogram, box, pie, the other maps, and so on) are
+out of scope here. `choropleth` follows plotly express's `px.choropleth`, since
+dx has none.
 
 **Status** is **Missing** when there is no equivalent, and **Partial** when
 something close exists.
@@ -119,6 +121,27 @@ server, follows ticking tables, and takes `x_scale`, such as a calendar.
 | `text` on bars, and `hover_name` and more columns in hover                                              | Library |
 | Layered gantt plots sharing rows. Each numbers its own rows, so they need their own y axes.             | Python  |
 | Rows in another order than first appearance, such as sorted, like `category_orders`                     | Python  |
+
+### choropleth
+
+`locations`, `color`, a `geojson` dict, text, or URL, `featureidkey` as
+`feature_id_key`, `color_continuous_scale` as `color_scale`, `range_color`, and
+Mercator and equirectangular projections are done, as is layering points and
+lines over the map. gigaplot also follows ticking tables, recoloring the same
+outlines, and downsamples maps of many detailed regions in the browser.
+
+| plotly express feature                                                           | Work in |
+| -------------------------------------------------------------------------------- | ------- |
+| `locationmode`: built in countries and US states, without a GeoJSON              | Plugin  |
+| `color` by category, with `color_discrete_sequence` and `color_discrete_map`    | Library |
+| `color_continuous_midpoint`, for diverging scales                                | Library |
+| Named color scales, such as `"Viridis"`, rather than a list of colors            | Python  |
+| `hover_name`, `hover_data`: more columns in hover                                | Library |
+| `by`, `animation_frame`                                                          | Python  |
+| Other projections, such as orthographic, Albers USA, and Robinson               | Library |
+| `fitbounds="locations"`: zoom to the regions with values                         | Library |
+| Server side matching of rows to regions, for tables of millions of regions      | Plugin  |
+| `scatter_geo`, `line_geo`: points and lines in longitude and latitude, as layers on the Mercator axis already draw them | Python  |
 
 ### scatter3d
 

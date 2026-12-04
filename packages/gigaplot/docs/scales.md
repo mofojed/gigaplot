@@ -66,9 +66,17 @@ its data again.
 | `createPowerScale(exponent)`    | `sign(v) * abs(v) ** exponent`                      |
 | `createRangeBreakScale(...)`    | `v` less the length of every break before it        |
 | `createBusinessCalendarScale()` | business time: a range break scale without sessions |
+| `createMercatorScale()`         | latitude `v` as a Mercator map places it, in degrees at the equator |
 
 Each has ticks to suit it: powers of the base on a log axis, values thinned
 where an exponential or power axis bunches them up, and numbers outside breaks.
+
+A Mercator scale is for the latitude of a map whose x is longitude, as web maps
+are drawn. Its positions are degrees at the equator, so with a shape's
+`aspectRatio` of 1 the map keeps its shapes, and latitudes past 85.05 degrees,
+where web maps end, are clamped there. Region outlines are mapped through it
+once per geometry, and the choropleth downsampler simplifies them in its
+positions, as they are drawn.
 
 ### Range breaks
 
@@ -125,8 +133,8 @@ day, removes nothing, which gives a clock time axis the same time labels.
 ### Plain data
 
 `createPlotScale(spec, units)` builds a scale from a `PlotScaleSpec`, plain data
-such as `{ type: 'log', base: 10 }` or `{ type: 'calendar', timeZone, sessions
-}`, for scales sent from a server. `units` says how axis values relate to
+such as `{ type: 'log', base: 10 }`, `{ type: 'mercator' }`, or `{ type:
+'calendar', timeZone, sessions }`, for scales sent from a server. `units` says how axis values relate to
 epoch milliseconds, for calendars and breaks given in time.
 
 ## How a plot uses them

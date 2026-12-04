@@ -1,4 +1,10 @@
 import type { PlotScale } from '../scale/PlotScale';
+import {
+  getRegionCount,
+  getRegionGeometryBounds,
+  getRegionLabelPoints,
+  type RegionGeometry,
+} from './regionGeometry';
 
 /**
  * Core value types for the plot package. These are intentionally free of any
@@ -14,6 +20,7 @@ export type PlotSeriesType =
   | 'ohlc'
   | 'candlestick'
   | 'gantt'
+  | 'choropleth'
   | 'scatter3d'
   | 'line3d';
 
@@ -47,6 +54,14 @@ export function isOhlcSeriesType(type: PlotSeriesType): type is OhlcSeriesType {
  */
 export function isGanttSeriesType(type: PlotSeriesType): boolean {
   return type === 'gantt';
+}
+
+/**
+ * True for series drawn as regions filled by their value on a color scale,
+ * such as countries on a map.
+ */
+export function isChoroplethSeriesType(type: PlotSeriesType): boolean {
+  return type === 'choropleth';
 }
 
 /** Half the height of a row of a `gantt` series, in y units: rows are 1 apart. */
@@ -97,6 +112,12 @@ export interface PixelSize {
  * `scatter3d` and `line3d` series carry `z`. `gantt` series carry `xEnd`,
  * where each bar ends, with `x` where it starts and `y` its row. Every helper
  * here keeps these columns in step when present.
+ *
+ * `choropleth` series have a row per region of their `geometry`: `value`
+ * picks its color, and `x` and `y` are a point inside it, which hover
+ * reports. The geometry is shared, never copied, so deltas to a choropleth
+ * `update` its values or `replace` it whole; appending or trimming rows
+ * would leave them out of step with the regions.
  */
 export interface SeriesData {
   x: Float64Array;
@@ -107,6 +128,8 @@ export interface SeriesData {
   high?: Float64Array;
   low?: Float64Array;
   base?: Float64Array;
+  value?: Float64Array;
+  geometry?: RegionGeometry;
   length: number;
 }
 
@@ -122,6 +145,19 @@ export type SeriesData3D = SeriesData & { z: Float64Array };
 
 /** {@link SeriesData} with the `xEnd` column of a `gantt` series. */
 export type GanttSeriesData = SeriesData & { xEnd: Float64Array };
+
+/** {@link SeriesData} with the regions and values of a `choropleth` series. */
+export type ChoroplethSeriesData = SeriesData & {
+  value: Float64Array;
+  geometry: RegionGeometry;
+};
+
+/** True if `data` carries regions and their values, as a `choropleth` does. */
+export function isChoroplethSeriesData(
+  data: SeriesData
+): data is ChoroplethSeriesData {
+  return data.geometry != null && data.value != null;
+}
 
 /** True if `data` carries where each bar ends, as a `gantt` series does. */
 export function isGanttSeriesData(data: SeriesData): data is GanttSeriesData {
@@ -178,13 +214,25 @@ export interface PlotLinearGradient {
 /** How an area is filled: a CSS color, or a gradient. */
 export type PlotFill = string | PlotLinearGradient;
 
+/**
+ * The colors values are drawn in, from the lowest of the value range to the
+ * highest: CSS colors spaced evenly, or stops placed at an `offset` from 0 at
+ * the lowest value to 1 at the highest.
+ */
+export type PlotColorScale = readonly (string | PlotGradientStop)[];
+
 /** Visual style for a series. Passed to the data source so it can honour fidelity requirements. */
 export interface SeriesStyle {
-  /** CSS color. When omitted the theme colorway is used based on series index. */
+  /**
+   * CSS color. When omitted the theme colorway is used based on series index.
+   * A `choropleth` is colored by its values, so this colors its outlines,
+   * which default to the theme's `regionBorderColor`.
+   */
   color?: string;
   /**
-   * Line width in pixels. Used by `line`, `line3d`, and `area` series. Zero
-   * hides an area's line.
+   * Line width in pixels. Used by `line`, `line3d`, and `area` series, and
+   * the outlines of `choropleth` regions. Zero hides an area's line, or a
+   * region's outline.
    */
   lineWidth?: number;
   /** Point diameter in pixels. Used by `scatter` and `scatter3d` series. */
@@ -206,6 +254,22 @@ export interface SeriesStyle {
    * `ganttBarHeight`.
    */
   barHeight?: number;
+  /**
+   * Colors of a `choropleth` series' values. Defaults to the theme's
+   * `colorScale`.
+   */
+  colorScale?: PlotColorScale;
+  /**
+   * The values the ends of a `choropleth` series' color scale stand for.
+   * Values beyond it take the color of its end. Defaults to the series'
+   * `valueRange`, and then to the range of the values drawn.
+   */
+  valueRange?: PlotRange;
+  /**
+   * Shows a `choropleth` series' color scale in a bar beside the plot.
+   * Defaults to true. Turn it off for a layer of outlines only.
+   */
+  colorBar?: boolean;
 }
 
 /** Describes a single series without providing any of its data. */
@@ -222,6 +286,17 @@ export interface SeriesDescriptor {
   stacked?: boolean;
   /** Known bounds of the full series, if the source can cheaply provide them. */
   bounds?: Bounds;
+  /**
+   * The range of every value of a `choropleth` series, which its color scale
+   * spans unless its style gives a `valueRange`. A source should give it,
+   * since a downsampled series averages away its extremes.
+   */
+  valueRange?: PlotRange;
+  /**
+   * Formats a `choropleth` series' values in tooltips and on its color bar.
+   * Defaults to numbers as precise as the color bar resolves.
+   */
+  valueFormatter?: AxisValueFormatter;
   /**
    * Id of the x axis the series is drawn against: one of the shape's `axes`,
    * or the primary x axis, `x`, which is the default.
@@ -327,6 +402,13 @@ export interface PlotShape {
    * so a source can send it once it knows its bounds.
    */
   initialViewport?: Bounds;
+  /**
+   * Keeps the screen size of a unit along y this many times that of a unit
+   * along x, in plot units, however the plot is sized, zoomed, or panned,
+   * such as 1 for a map, so it is not stretched. Unset, the axes fill the
+   * plot independently.
+   */
+  aspectRatio?: number;
   /** Edge the primary x axis is drawn along. Defaults to `bottom`. */
   xAxisSide?: 'bottom' | 'top';
   /** Edge the primary y axis is drawn along. Defaults to `left`. */
@@ -434,6 +516,12 @@ export function createSeriesDataLike(
   if (data.xEnd != null) {
     created.xEnd = new Float64Array(capacity);
   }
+  if (data.value != null) {
+    created.value = new Float64Array(capacity);
+  }
+  if (data.geometry != null) {
+    created.geometry = data.geometry;
+  }
   return created;
 }
 
@@ -460,6 +548,9 @@ export function copySeriesPoint(
   }
   if (target.xEnd != null) {
     target.xEnd[to] = source.xEnd?.[from] ?? Number.NaN;
+  }
+  if (target.value != null) {
+    target.value[to] = source.value?.[from] ?? Number.NaN;
   }
 }
 /* eslint-enable no-param-reassign */
@@ -543,6 +634,56 @@ export function ganttSeriesDataFromArrays(
   return data;
 }
 
+/**
+ * Creates the data of a `choropleth` series: a row per region of `geometry`,
+ * with the region's value from `values`, NaN where there is none, at a point
+ * inside it.
+ */
+export function choroplethSeriesData(
+  geometry: RegionGeometry,
+  values: ArrayLike<number> = []
+): ChoroplethSeriesData {
+  const length = getRegionCount(geometry);
+  const labels = getRegionLabelPoints(geometry);
+  const data: ChoroplethSeriesData = {
+    x: new Float64Array(length),
+    y: new Float64Array(length),
+    value: new Float64Array(length),
+    geometry,
+    length,
+  };
+  for (let i = 0; i < length; i += 1) {
+    data.x[i] = labels[i * 2];
+    data.y[i] = labels[i * 2 + 1];
+    data.value[i] = i < values.length ? values[i] : Number.NaN;
+  }
+  return data;
+}
+
+/** The lowest and highest finite value of the first `length` values, if any. */
+export function getValueRange(
+  values: ArrayLike<number> | undefined,
+  length = values?.length ?? 0
+): PlotRange | undefined {
+  if (values == null) {
+    return undefined;
+  }
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < length; i += 1) {
+    const value = values[i];
+    if (value < min) {
+      min = value;
+    }
+    if (value > max) {
+      max = value;
+    }
+  }
+  return Number.isFinite(min) && Number.isFinite(max)
+    ? { min, max }
+    : undefined;
+}
+
 /** Returns a copy holding only the populated portion of `data`. */
 export function copySeriesData(data: SeriesData): SeriesData {
   const copy = createSeriesDataLike(data, data.length);
@@ -561,6 +702,9 @@ export function copySeriesData(data: SeriesData): SeriesData {
   }
   if (data.xEnd != null && copy.xEnd != null) {
     copy.xEnd.set(data.xEnd.subarray(0, data.length));
+  }
+  if (data.value != null && copy.value != null) {
+    copy.value.set(data.value.subarray(0, data.length));
   }
   copy.length = data.length;
   return copy;
@@ -607,6 +751,9 @@ export function ensureSeriesCapacity(
   if (data.xEnd != null) {
     data.xEnd = grow(data.xEnd);
   }
+  if (data.value != null) {
+    data.value = grow(data.value);
+  }
   return data;
 }
 
@@ -641,6 +788,9 @@ export function trimSeriesData(data: SeriesData, count: number): SeriesData {
   }
   if (data.xEnd != null) {
     data.xEnd = data.xEnd.subarray(removed);
+  }
+  if (data.value != null) {
+    data.value = data.value.subarray(removed);
   }
   data.length -= removed;
   return data;
@@ -680,6 +830,7 @@ export function appendSeriesData(
   copy(target.base, source.base, 0);
   copy(target.z, source.z, Number.NaN);
   copy(target.xEnd, source.xEnd, Number.NaN);
+  copy(target.value, source.value, Number.NaN);
   target.length += count;
   return target;
 }
@@ -691,7 +842,8 @@ export function appendSeriesData(
  * included when present. Gantt bars span from `x` to `xEnd`, and half a row
  * either side of their row. Pass the series `type` to include the zero an
  * `area` without a base is filled down to. Data with a `z` column has its z
- * range too, from the points whose x, y, and z are all finite.
+ * range too, from the points whose x, y, and z are all finite. A choropleth
+ * spans its regions' outlines.
  */
 export function getSeriesBounds(
   data: SeriesData,
@@ -699,6 +851,10 @@ export function getSeriesBounds(
 ): Bounds | undefined {
   if (data.length === 0) {
     return undefined;
+  }
+  if (data.geometry != null) {
+    const bounds = getRegionGeometryBounds(data.geometry);
+    return bounds != null ? { ...bounds } : undefined;
   }
   let xMin = Infinity;
   let xMax = -Infinity;

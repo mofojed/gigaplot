@@ -18,6 +18,7 @@ import {
   type PlotTheme,
 } from '../../theme/PlotTheme';
 import { parseColor } from '../../theme/parseColor';
+import type { RegionGeometry } from '../../model/regionGeometry';
 import type {
   PlotRenderer,
   PlotRendererCapabilities,
@@ -26,6 +27,13 @@ import type {
 } from '../PlotRenderer';
 import { applyDeltaToSeriesData } from '../applyDeltaToSeriesData';
 import { limitFillStops, MAX_FILL_STOPS, resolveAreaFill } from '../areaFill';
+import { resolveColorScale } from '../colorScale';
+import {
+  getRegionEdges,
+  getRegionTriangles,
+  isRegionOutlineVisible,
+  type RegionTriangles,
+} from '../regionTriangles';
 import { GANTT_MIN_BAR_HEIGHT, getGanttHalfBarHeight } from '../ganttBars';
 import { getOhlcBarSpacing, getOhlcHalfBarWidth } from '../ohlcBars';
 import { getStalePixelGrid } from '../pixelGrid';
@@ -34,9 +42,18 @@ import {
   requestAdapter,
   type SharedWebGpu,
 } from './sharedWebGpu';
+import { REGION_HIDDEN_VALUE, REGION_MISSING_VALUE } from './shaders';
 
 const CAPABILITIES: PlotRendererCapabilities = {
-  seriesTypes: ['scatter', 'line', 'area', 'ohlc', 'candlestick', 'gantt'],
+  seriesTypes: [
+    'scatter',
+    'line',
+    'area',
+    'ohlc',
+    'candlestick',
+    'gantt',
+    'choropleth',
+  ],
   incrementalUpdates: true,
 };
 
@@ -62,6 +79,12 @@ const GANTT_STRIDE = 4;
 const FILL_UNIFORM_FLOAT_COUNT = MAX_FILL_STOPS * 4 + MAX_FILL_STOPS + 8;
 
 /**
+ * Floats in a choropleth's color scale uniform struct: 16 vec4 stop colors, 4
+ * vec4 of stop offsets, vec4 range, and vec4 missing color.
+ */
+const SCALE_UNIFORM_FLOAT_COUNT = MAX_FILL_STOPS * 4 + MAX_FILL_STOPS + 8;
+
+/**
  * Area fills are drawn under every line, as plotly does, so a stacked area
  * does not cover the line of the one below.
  */
@@ -74,6 +97,98 @@ type Layer = 'fill' | 'data';
 const UNIFORM_FLOAT_COUNT = 24;
 
 const MIN_CAPACITY = 1024;
+
+/**
+ * The GPU copy of a choropleth's regions: triangles and outlines uploaded
+ * once per geometry, and values written as they change.
+ */
+interface RegionResources {
+  geometry: RegionGeometry;
+  triangles: RegionTriangles;
+  vertexBuffer: GPUBuffer;
+  indexBuffer: GPUBuffer;
+  /**
+   * Outlines, made when first drawn: each shared border once for a
+   * translucent outline, or every ring's edges for an opaque one.
+   */
+  edges?: {
+    unique: boolean;
+    count: number;
+    buffer: GPUBuffer;
+    bindGroup: GPUBindGroup;
+  };
+  valueBuffer: GPUBuffer;
+  scaleBuffer: GPUBuffer;
+  fillBindGroup: GPUBindGroup;
+}
+
+/** Creates a buffer holding `data`, at least 4 bytes, as WebGPU requires. */
+function createFilledBuffer(
+  device: GPUDevice,
+  label: string,
+  usage: number,
+  data: ArrayBuffer | ArrayBufferView
+): GPUBuffer {
+  const byteLength = data.byteLength;
+  const buffer = device.createBuffer({
+    label,
+    size: Math.max(4, Math.ceil(byteLength / 4) * 4),
+    // eslint-disable-next-line no-bitwise
+    usage: usage | GPUBufferUsage.COPY_DST,
+  });
+  if (byteLength > 0) {
+    if (ArrayBuffer.isView(data)) {
+      device.queue.writeBuffer(
+        buffer,
+        0,
+        data.buffer,
+        data.byteOffset,
+        byteLength
+      );
+    } else {
+      device.queue.writeBuffer(buffer, 0, data);
+    }
+  }
+  return buffer;
+}
+
+/**
+ * The first and past the last region whose value differs between two
+ * versions of a choropleth's data, an empty range if none does.
+ */
+function getChangedRange(
+  before: SeriesData,
+  after: SeriesData
+): { start: number; end: number } {
+  const length = Math.max(before.length, after.length);
+  const a = before.value;
+  const b = after.value;
+  if (a == null || b == null || before.length !== after.length) {
+    return { start: 0, end: length };
+  }
+  // Written so two NaNs, missing values, count as the same
+  const isSame = (i: number): boolean =>
+    a[i] === b[i] || (a[i] !== a[i] && b[i] !== b[i]);
+  let start = 0;
+  while (start < length && isSame(start)) {
+    start += 1;
+  }
+  let end = length;
+  while (end > start && isSame(end - 1)) {
+    end -= 1;
+  }
+  return { start, end };
+}
+
+function destroyRegion(region: RegionResources | undefined): void {
+  if (region != null) {
+    region.vertexBuffer.destroy();
+    region.indexBuffer.destroy();
+    region.edges?.buffer.destroy();
+    region.valueBuffer.destroy();
+    region.scaleBuffer.destroy();
+  }
+}
 
 interface SeriesResources {
   /** CPU mirror, used to re-upload when the GPU buffer has to grow. */
@@ -104,6 +219,8 @@ interface SeriesResources {
   uploadedLength: number;
   /** Pixel grid the data was downsampled for, if any. */
   resolution?: SeriesResolution;
+  /** A choropleth's regions, once it has some. */
+  region?: RegionResources;
 }
 
 interface RetainedSeries {
@@ -191,6 +308,8 @@ export class WebGpuRenderer implements PlotRenderer {
   private uniformValues = new Float32Array(UNIFORM_FLOAT_COUNT);
 
   private fillUniformValues = new Float32Array(FILL_UNIFORM_FLOAT_COUNT);
+
+  private scaleUniformValues = new Float32Array(SCALE_UNIFORM_FLOAT_COUNT);
 
   async initialize(canvas: HTMLCanvasElement, theme: PlotTheme): Promise<void> {
     this.theme = theme;
@@ -392,6 +511,132 @@ export class WebGpuRenderer implements PlotRenderer {
     resources.buffer.destroy();
     resources.uniformBuffer.destroy();
     resources.fillUniformBuffer?.destroy();
+    destroyRegion(resources.region);
+  }
+
+  /**
+   * Uploads a choropleth's regions, unless they are the ones already
+   * uploaded, then every value. Values tick far more often than outlines
+   * change, so this is usually just the values.
+   */
+  /* eslint-disable no-param-reassign -- builds the region resources in place */
+  private setRegionData(
+    resources: SeriesResources,
+    seriesId: string,
+    previous?: SeriesData
+  ): void {
+    const { shared } = this;
+    const { geometry } = resources.data;
+    if (shared == null) {
+      return;
+    }
+    if (geometry == null) {
+      destroyRegion(resources.region);
+      resources.region = undefined;
+      return;
+    }
+    if (resources.region?.geometry !== geometry) {
+      destroyRegion(resources.region);
+      const { device } = shared;
+      const triangles = getRegionTriangles(geometry);
+      const regionCount = geometry.regionStarts.length - 1;
+      const vertexBuffer = createFilledBuffer(
+        device,
+        `plot-region-vertices-${seriesId}`,
+        GPUBufferUsage.VERTEX,
+        triangles.vertices
+      );
+      const indexBuffer = createFilledBuffer(
+        device,
+        `plot-region-indices-${seriesId}`,
+        GPUBufferUsage.INDEX,
+        triangles.indices
+      );
+      const valueBuffer = device.createBuffer({
+        label: `plot-region-values-${seriesId}`,
+        size: Math.max(4, regionCount * 4),
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, // eslint-disable-line no-bitwise
+      });
+      const scaleBuffer = device.createBuffer({
+        label: `plot-region-scale-${seriesId}`,
+        size: SCALE_UNIFORM_FLOAT_COUNT * 4,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, // eslint-disable-line no-bitwise
+      });
+      resources.region = {
+        geometry,
+        triangles,
+        vertexBuffer,
+        indexBuffer,
+        valueBuffer,
+        scaleBuffer,
+        fillBindGroup: device.createBindGroup({
+          layout: shared.regionBindGroupLayout,
+          entries: [
+            { binding: 0, resource: { buffer: resources.uniformBuffer } },
+            { binding: 1, resource: { buffer: valueBuffer } },
+            { binding: 2, resource: { buffer: scaleBuffer } },
+          ],
+        }),
+      };
+    }
+    resources.origin = resources.region.triangles.origin;
+    const regionCount = resources.region.geometry.regionStarts.length - 1;
+    // A plot asks again on every pan and zoom, usually for the same regions
+    // and values, so only what changed is uploaded
+    const changed =
+      previous?.geometry === geometry
+        ? getChangedRange(previous, resources.data)
+        : { start: 0, end: regionCount };
+    if (changed.end > changed.start) {
+      this.uploadRegionValues(
+        resources,
+        changed.start,
+        changed.end - changed.start
+      );
+    }
+  }
+  /* eslint-enable no-param-reassign */
+
+  /**
+   * Writes the values of regions `offset` to `offset + count`. WGSL does not
+   * reliably keep NaN checks, so missing values are uploaded as a sentinel,
+   * and regions past the data as another that hides them.
+   */
+  private uploadRegionValues(
+    resources: SeriesResources,
+    offset: number,
+    count: number
+  ): void {
+    const { region, data } = resources;
+    const device = this.shared?.device;
+    if (region == null || device == null) {
+      return;
+    }
+    const regionCount = region.geometry.regionStarts.length - 1;
+    const start = Math.max(0, offset);
+    const end = Math.min(regionCount, offset + count);
+    if (end <= start) {
+      return;
+    }
+    const values = new Float32Array(end - start);
+    const { value } = data;
+    for (let i = start; i < end; i += 1) {
+      const raw = i < data.length ? (value?.[i] ?? Number.NaN) : Number.NaN;
+      if (i >= data.length) {
+        values[i - start] = REGION_HIDDEN_VALUE;
+      } else {
+        values[i - start] = Number.isFinite(raw)
+          ? Math.min(1e37, Math.max(-1e37, raw))
+          : REGION_MISSING_VALUE;
+      }
+    }
+    device.queue.writeBuffer(
+      region.valueBuffer,
+      start * 4,
+      values.buffer,
+      values.byteOffset,
+      values.byteLength
+    );
   }
 
   /** Bars are laid out by their data, and areas by their type, since a base is optional. */
@@ -433,7 +678,12 @@ export class WebGpuRenderer implements PlotRenderer {
       return;
     }
     // Sources may hand back their own arrays, so keep a private copy to mutate
+    const previous = resources.data;
     resources.data = copySeriesData(data);
+    if (this.seriesTypes.get(seriesId) === 'choropleth') {
+      this.setRegionData(resources, seriesId, previous);
+      return;
+    }
     // Re-baseline the origin whenever the whole series is replaced
     resources.origin = getOrigin(data);
     const isBars = isOhlcSeriesData(resources.data);
@@ -457,7 +707,19 @@ export class WebGpuRenderer implements PlotRenderer {
       if (resources == null) {
         return;
       }
-      if (delta.type === 'replace' || delta.type === 'clear') {
+      if (
+        this.seriesTypes.get(delta.seriesId) === 'choropleth' &&
+        delta.type !== 'replace' &&
+        delta.type !== 'clear'
+      ) {
+        resources.data = applyDeltaToSeriesData(resources.data, delta);
+        if (delta.type === 'update') {
+          this.uploadRegionValues(resources, delta.offset, delta.data.length);
+        } else {
+          // Rows no longer line up with regions, so every value is written
+          this.setRegionData(resources, delta.seriesId);
+        }
+      } else if (delta.type === 'replace' || delta.type === 'clear') {
         this.setSeriesData(
           delta.seriesId,
           applyDeltaToSeriesData(resources.data, delta)
@@ -518,7 +780,8 @@ export class WebGpuRenderer implements PlotRenderer {
     resolution: SeriesResolution | undefined
   ): void {
     const resources = this.resources.get(seriesId);
-    if (resources != null) {
+    // Regions are always drawn sharp, from their outlines
+    if (resources != null && this.seriesTypes.get(seriesId) !== 'choropleth') {
       resources.resolution = resolution;
     }
   }
@@ -690,6 +953,13 @@ export class WebGpuRenderer implements PlotRenderer {
   ): void {
     const { shared, theme } = this;
     const { type } = descriptor;
+    if (type === 'choropleth') {
+      // Maps are drawn under everything else, like area fills
+      if (layer === 'fill') {
+        this.drawRegions(pass, descriptor, resources, opacity);
+      }
+      return;
+    }
     if (shared == null || (layer === 'fill' && type !== 'area')) {
       return;
     }
@@ -791,6 +1061,105 @@ export class WebGpuRenderer implements PlotRenderer {
     pass.setBindGroup(0, resources.bindGroup);
     // Instance indexes start at the first live point of a trimmed series
     pass.draw(4, instanceCount, 0, resources.start);
+  }
+
+  /** The outlines of a choropleth's regions, uploaded the first time they are drawn. */
+  private getRegionEdgeBuffer(
+    resources: SeriesResources,
+    region: RegionResources,
+    unique: boolean
+  ): NonNullable<RegionResources['edges']> {
+    if (region.edges?.unique === unique) {
+      return region.edges;
+    }
+    const { device, bindGroupLayout } = this.shared as SharedWebGpu;
+    region.edges?.buffer.destroy();
+    const { edges, count } = getRegionEdges(region.geometry, unique);
+    const buffer = createFilledBuffer(
+      device,
+      'plot-region-edges',
+      GPUBufferUsage.STORAGE,
+      edges
+    );
+    // eslint-disable-next-line no-param-reassign
+    region.edges = {
+      unique,
+      count,
+      buffer,
+      bindGroup: device.createBindGroup({
+        layout: bindGroupLayout,
+        entries: [
+          { binding: 0, resource: { buffer: resources.uniformBuffer } },
+          { binding: 1, resource: { buffer } },
+        ],
+      }),
+    };
+    return region.edges;
+  }
+
+  /** Fills a choropleth's regions by their values, then outlines them. */
+  private drawRegions(
+    pass: GPURenderPassEncoder,
+    descriptor: SeriesDescriptor,
+    resources: SeriesResources,
+    opacity: number
+  ): void {
+    const { shared, theme } = this;
+    const { region } = resources;
+    if (shared == null || region == null || resources.data.length === 0) {
+      return;
+    }
+    const viewport = this.getSeriesViewport(descriptor.id);
+    const borderWidth = descriptor.style?.lineWidth ?? theme.regionBorderWidth;
+    const borderColor = descriptor.style?.color ?? theme.regionBorderColor;
+    this.writeUniforms(resources, viewport, borderColor, borderWidth, opacity);
+    const scale = resolveColorScale(descriptor, resources.data, theme);
+    const stops = limitFillStops(scale.stops);
+    const values = this.scaleUniformValues;
+    values.fill(0);
+    const offsetsStart = MAX_FILL_STOPS * 4;
+    stops.forEach((stop, i) => {
+      values.set(stop.color, i * 4);
+      values[offsetsStart + i] = stop.offset;
+    });
+    const rangeStart = offsetsStart + MAX_FILL_STOPS;
+    values[rangeStart] = stops.length;
+    values[rangeStart + 1] = scale.min;
+    values[rangeStart + 2] = scale.max;
+    values[rangeStart + 3] = opacity;
+    values.set(scale.missing, rangeStart + 4);
+    shared.device.queue.writeBuffer(region.scaleBuffer, 0, values);
+
+    const indexCount = region.triangles.indices.length;
+    if (indexCount > 0) {
+      pass.setPipeline(shared.regionFillPipeline);
+      pass.setBindGroup(0, region.fillBindGroup);
+      pass.setVertexBuffer(0, region.vertexBuffer);
+      pass.setIndexBuffer(region.indexBuffer, 'uint32');
+      pass.drawIndexed(indexCount);
+    }
+    if (
+      borderWidth > 0 &&
+      isRegionOutlineVisible(
+        region.geometry,
+        viewport,
+        this.width,
+        this.height,
+        theme.regionBorderMinSize
+      )
+    ) {
+      // Shared borders drawn twice only show through a translucent outline
+      const edges = this.getRegionEdgeBuffer(
+        resources,
+        region,
+        parseColor(borderColor)[3] * opacity < 1
+      );
+      if (edges.count > 0) {
+        pass.setPipeline(shared.regionBorderPipeline);
+        pass.setBindGroup(0, edges.bindGroup);
+        pass.draw(4, edges.count);
+      }
+    }
   }
 
   render(): void {

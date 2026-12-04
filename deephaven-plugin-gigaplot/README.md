@@ -161,7 +161,7 @@ For a tour of everything below in one `deephaven.ui` dashboard, with live market
 
 ![The showcase dashboard with other tabs open: a 6 million point galaxy, the Lorenz attractor in 3D, venue share as a percent stacked area, and growth on a log axis](./_assets/showcase-dashboard-tabs.png)
 
-There is a function per plot type, like `deephaven.plot.express`: `gp.line`, `gp.scatter`, `gp.area`, `gp.ohlc`, `gp.candlestick`, and `gp.gantt`, and in 3D `gp.scatter3d` and `gp.line3d`. They share the options below, except where [3D plots](#3d-plots) say otherwise. 2D plots also take `x_scale` and `y_scale`, for [market hours and other scales](#market-hours-and-other-scales), and `x_axis` and `y_axis`, to [layer them](#layers-and-twin-axes) with `gp.layer`.
+There is a function per plot type, like `deephaven.plot.express`: `gp.line`, `gp.scatter`, `gp.area`, `gp.ohlc`, `gp.candlestick`, `gp.gantt`, and `gp.choropleth`, and in 3D `gp.scatter3d` and `gp.line3d`. They share the options below, except where [3D plots](#3d-plots) say otherwise. 2D plots also take `x_scale` and `y_scale`, for [market hours and other scales](#market-hours-and-other-scales), and `x_axis` and `y_axis`, to [layer them](#layers-and-twin-axes) with `gp.layer`.
 
 Numeric and `Instant` columns are supported.
 `Instant` values keep full nanosecond precision, and their axis is labelled with dates in the time zone and date time format from your workspace settings, including any format rule for the column. The labels show more fractional seconds when you zoom in far enough to need them.
@@ -372,6 +372,45 @@ schedule_plot = gp.gantt(
 )
 ```
 
+### Choropleth maps
+
+`gp.choropleth` colors the regions of a GeoJSON map by a value from each row of a table, like plotly's `px.choropleth`. Rows are matched to features by the id in their `locations` column, read from each feature's `id`, or a property named by `feature_id_key`, such as `"properties.ISO_A3"`. `geojson` is a dict or JSON text, sent to the browser once, or a URL, which the browser fetches. A color bar beside the map shows what the colors mean, and hovering a region outlines it and lists its name, from `name_key`, and value.
+
+```python
+from deephaven import read_csv, time_table
+import deephaven_plugin_gigaplot as gp
+
+COUNTIES = "https://raw.githubusercontent.com/plotly/datasets/master/geojson-counties-fips.json"
+
+# FIPS codes are five digits, with leading zeros, as the GeoJSON's ids are
+unemployment = read_csv("https://raw.githubusercontent.com/plotly/datasets/master/fips-unemp-16.csv").update(
+    "Fips = String.format(`%05d`, fips)"
+)
+county_plot = gp.choropleth(
+    unemployment, locations="Fips", color="unemp", geojson=COUNTIES,
+    name_key="NAME", range_color=(0, 12), title="Unemployment, 2016",
+)
+
+# Ticking: every county recolors twice a second
+live_rates = unemployment.join(time_table("PT0.5s").last_by()).update(
+    "Rate = unemp * (1 + 0.2 * Math.sin(epochMillis(Timestamp) / 1000.0 + fips % 17))"
+)
+live_county_plot = gp.choropleth(live_rates, locations="Fips", color="Rate", geojson=COUNTIES, range_color=(0, 12))
+
+# Cities over the map, on the same axes
+cities = read_csv("https://raw.githubusercontent.com/plotly/datasets/master/us-cities-top-1k.csv")
+layered_plot = gp.layer(
+    gp.choropleth(unemployment, locations="Fips", color="unemp", geojson=COUNTIES, range_color=(0, 12)),
+    gp.scatter(cities, x="lon", y="lat"),
+)
+```
+
+[examples/choropleth_world.py](examples/choropleth_world.py) colors Natural Earth's most detailed countries by life expectancy, from plotly's gapminder data, and steps through the years from 1952 every second. The browser fetches the 13 MB of outlines itself, and the plot shows it is loading until they arrive.
+
+The outlines are triangulated and uploaded to the GPU once, and a ticking table only recolors them. Maps of more than a quarter of a million vertices, or fifty thousand regions, are downsampled in the browser, where the outlines are: outlines are simplified to the pixel without opening cracks between neighbours, and regions too small to see merge into cells of about a pixel, colored by their mean, so a map of tens of thousands of detailed regions stays quick, and zooming in brings the detail back. The whole table is sent to the browser, a row per region.
+
+By default longitude and latitude are placed on a Mercator `y_scale`, `gp.mercator_scale()`, as web maps are, and regions that cross the antimeridian, such as the east of Russia, are joined across it. Pass `projection="equirectangular"` for latitude straight up, or `None` for GeoJSON in other units, such as a floor plan. Either way the map keeps its shape as the panel is resized. `color_scale` takes a list of CSS colors from the lowest value to the highest, Plasma by default, and `range_color` fixes the values its ends stand for, so colors hold still as a ticking table's extremes move. `border_color` and `border_width` style the outlines.
+
 ### Layers and twin axes
 
 `gp.layer` draws 2D plots on top of each other, bottom first. Each plot keeps its own table, type, and downsampling, so the tables can differ, and a line can be drawn over a scatter, or volume under candles. Plots name the axes they are drawn against with `x_axis` and `y_axis`, and plots naming the same axis share it:
@@ -565,7 +604,7 @@ exp_plot = gp.line(decibels, x="Year", y="Bels", y_scale=gp.exp_scale(10))
 pow_plot = gp.line(growth.update("Root = Math.sqrt(Year)"), x="Year", y="Root", y_scale=gp.pow_scale(2))
 ```
 
-Values with no place on a scale, such as zero or below on a log axis, are left out. Calendars and breaks only fit the x axis.
+Values with no place on a scale, such as zero or below on a log axis, are left out. Calendars and breaks only fit the x axis. `gp.mercator_scale()` places latitude as a web map does, which [choropleths](#choropleth-maps) use by default, so points layered over a map, such as `gp.scatter(cities, x="Lon", y="Lat", y_scale=gp.mercator_scale())`, land on it.
 
 ### Large tables
 

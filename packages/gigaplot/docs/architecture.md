@@ -46,6 +46,12 @@ cover it. With `legendPosition: 'right'` it is drawn beside the plot area
 instead, and the plot area narrows to fit the widest series name, up to 40% of
 the plot's width.
 
+A `choropleth` series is not listed in the legend. Its color scale is shown in a
+color bar at the right of the plot instead, drawn by `LegendPainter` on the
+legend layer, with ticks over its value range and its name above it, unless its
+style turns `colorBar` off. The plot area narrows to fit the bars, in steps of
+8 pixels, so labels changing width as values tick rarely move it.
+
 Text on the data, such as the labels beside `gantt` bars with `barLabels`, is
 drawn by `BarLabelPainter` on a layer of its own between the data and the
 legend, since renderers draw data only. It reads the data the renderer holds,
@@ -122,6 +128,14 @@ first rows of a long schedule, and double clicking still shows all of it. A
 source can send one in its shape too, once it knows its bounds; the plot moves
 there the first time a shape has one, unless the user has already moved it.
 
+A shape with an `aspectRatio`, as a `ChoroplethDataSource`'s has, or the
+option of the same name, keeps a unit along y that many times the screen size
+of a unit along x, such as 1 for a map, so it is never stretched. Every
+viewport the plot moves to is widened along one axis about its middle to keep
+it, home included. Resizing fits home again, or, once the user has moved the
+plot, keeps its middle and zoom and shows more or less around it, as a web map
+does. The wheel over an axis zooms both axes, and a box zooms to fit it.
+
 The wheel zooms about the cursor by default. With `wheel: 'pan'` it scrolls the
 plot instead, down and across as a wheel or trackpad moves, and across with
 shift held, as a long document scrolls, and zooms with ctrl or cmd held, which
@@ -168,6 +182,11 @@ downsampled or not.
   is not listed with the one under the cursor. The tooltip box is headed by the
   bar's row, formatted by the y axis, and lists its start and end, and the
   marker outlines the bar.
+- **Choropleth** series report the region under the cursor, by a grid index
+  of the regions' bounds built once per geometry and a test of the point in
+  their rings. The tooltip box is headed by the region's name, or the number
+  of regions a merged cell stands for, and lists its value, formatted by the
+  series' `valueFormatter`; the marker outlines the region.
 
 `HoverPainter` draws the result on its own layer above the data. Moving the
 cursor marks only that layer dirty, so the renderer and `AxisPainter` do not
@@ -227,6 +246,29 @@ Gantt bars are one instanced quad each, from start to end, and the theme's
 milestones and dense rows still show. Bars are axis aligned, so a pixel's
 coverage is the exact overlap of its square with the bar, which keeps edges on
 pixel boundaries crisp.
+
+A `choropleth` series' regions are triangulated once per geometry, by a fan
+for a convex outline without holes, such as a grid cell, and by earcut
+otherwise, cached by the geometry's identity. Its buffers are a vertex buffer
+of positions, relative to the geometry's center, and each vertex's region, an
+index buffer of triangles, a storage buffer of the outlines' edges, and a
+storage buffer of a value per region. The edges are made the first time they
+are drawn: each border once for a translucent outline, which would otherwise
+be darker where regions meet, and every ring's edges for an opaque one, which
+looks the same and skips finding them. Outlines are not drawn at all while
+regions average less than the theme's `regionBorderMinSize` pixels across,
+where they would cover more than the fills and could number millions. A
+fill pipeline colors each triangle in its vertex shader from its region's
+value and a color scale of up to 16 stops in a uniform, and an edge pipeline
+draws the outlines as instanced segments covering exactly as much of each pixel
+as a canvas would, since outlines are often thinner than a pixel. WGSL does not
+reliably keep NaN checks, so a missing value is uploaded as a sentinel. New
+values of the same regions are one `writeBuffer` of the range that changed,
+which is all a ticking map uploads, and the same geometry arriving again from
+a downsampler is kept. Choropleths skip the stale data fade of zooming, which
+would retain, and upload again, a copy of the outlines. Choropleths are drawn with area fills, under everything else, so
+points and lines layered over a map are never hidden by it, and always sharp:
+they skip the stale pixel grid.
 
 Areas are drawn in two passes, in both renderers: every area's fill first,
 then every series as usual, which draws an area's line along its top. So a
@@ -376,7 +418,7 @@ change and hands the result to both `AxisPainter` and the renderer. See
 Interactive legends (toggling series), hover on
 plots under a CSS transform (the
 cursor is mapped through the bounding client rect), scales on 3D axes, series
-types beyond scatter, line, area, OHLC, candlestick, and gantt, and 3D series
-types
-beyond scatter and line. The Deephaven backed data source lives in
+types beyond scatter, line, area, OHLC, candlestick, gantt, and choropleth,
+map projections beyond Mercator and equirectangular, which a y scale and an
+aspect ratio make, and 3D series types beyond scatter and line. The Deephaven backed data source lives in
 the [plugin](../../../deephaven-plugin-gigaplot), not in this package.

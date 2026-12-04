@@ -12,6 +12,10 @@ import {
   type SeriesData,
   type SeriesDescriptor,
 } from '../model/PlotTypes';
+import {
+  mapRegionGeometry,
+  type RegionGeometry,
+} from '../model/regionGeometry';
 import { formatValue, linearTicks } from './ticks';
 
 /**
@@ -244,6 +248,56 @@ function mapColumn(
   return mapped;
 }
 
+/** Geometry in plot units, by the data units geometry, then x and y scale. */
+const plotGeometries = new WeakMap<
+  RegionGeometry,
+  WeakMap<PlotScale, WeakMap<PlotScale, RegionGeometry>>
+>();
+
+/**
+ * Records that `geometry` is `plotGeometry` in plot units on `scales`, for a
+ * downsampler that works in plot units and makes its data units from them,
+ * so it is not mapped back again.
+ */
+export function cachePlotRegionGeometry(
+  geometry: RegionGeometry,
+  { x, y }: PlotScales,
+  plotGeometry: RegionGeometry
+): void {
+  let byX = plotGeometries.get(geometry);
+  if (byX == null) {
+    byX = new WeakMap();
+    plotGeometries.set(geometry, byX);
+  }
+  let byY = byX.get(x);
+  if (byY == null) {
+    byY = new WeakMap();
+    byX.set(x, byY);
+  }
+  byY.set(y, plotGeometry);
+}
+
+/**
+ * Region geometry in data units to plot units. Mapped once per geometry and
+ * scales, so a choropleth whose values tick reuses its outlines, and
+ * renderers can tell they have not changed by their identity.
+ */
+export function toPlotRegionGeometry(
+  geometry: RegionGeometry,
+  scales: PlotScales
+): RegionGeometry {
+  if (isLinearScale(scales.x) && isLinearScale(scales.y)) {
+    return geometry;
+  }
+  const cached = plotGeometries.get(geometry)?.get(scales.x)?.get(scales.y);
+  if (cached != null) {
+    return cached;
+  }
+  const mapped = mapRegionGeometry(geometry, scales.x.toPlot, scales.y.toPlot);
+  cachePlotRegionGeometry(geometry, scales, mapped);
+  return mapped;
+}
+
 /**
  * Series data in data units to plot units. Returns `data` itself when both
  * scales are linear, since renderers copy what they are given anyway.
@@ -283,6 +337,12 @@ export function toPlotSeriesData(
   }
   if (data.xEnd != null) {
     mapped.xEnd = mapX(data.xEnd);
+  }
+  if (data.value != null) {
+    mapped.value = data.value.slice(0, length);
+  }
+  if (data.geometry != null) {
+    mapped.geometry = toPlotRegionGeometry(data.geometry, scales);
   }
   if (data.base != null) {
     const base = mapY(data.base);

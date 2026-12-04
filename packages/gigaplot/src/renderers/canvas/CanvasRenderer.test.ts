@@ -1,4 +1,5 @@
 import {
+  choroplethSeriesData,
   ganttSeriesDataFromArrays,
   ohlcSeriesDataFromArrays,
   seriesDataFromArrays,
@@ -6,6 +7,7 @@ import {
   type PlotShape,
   type SeriesData,
 } from '../../model/PlotTypes';
+import { createRegionGeometry } from '../../model/regionGeometry';
 import { defaultPlotTheme } from '../../theme/PlotTheme';
 import { CanvasRenderer, canvasRendererFactory } from './CanvasRenderer';
 
@@ -346,4 +348,60 @@ describe('stale resolution', () => {
     renderer.render();
     expect(alphas).toEqual([1]);
   });
+});
+
+it('fills choropleth regions by value, a path per color, and outlines them', async () => {
+  const canvas = document.createElement('canvas');
+  const renderer = new CanvasRenderer();
+  await renderer.initialize(canvas, defaultPlotTheme);
+  renderer.resize(100, 100, 1);
+  renderer.setShape({
+    series: [
+      {
+        id: 'c',
+        name: 'C',
+        type: 'choropleth',
+        style: { colorScale: ['#000000', '#ffffff'], color: '#ff0000' },
+      },
+    ],
+  });
+  const square = (x: number) => [
+    [
+      [
+        [x, 0],
+        [x + 1, 0],
+        [x + 1, 1],
+        [x, 1],
+      ],
+    ],
+  ];
+  // Two at the top of the scale, one at the bottom, and one off the canvas
+  renderer.setSeriesData(
+    'c',
+    choroplethSeriesData(
+      createRegionGeometry([square(0), square(1), square(2), square(50)]),
+      [1, 1, 0, 0]
+    )
+  );
+  renderer.setViewport({ xMin: 0, xMax: 4, yMin: 0, yMax: 4 });
+  const context = canvas.getContext('2d') as CanvasRenderingContext2D;
+  const fills: unknown[] = [];
+  jest.spyOn(context, 'fill').mockImplementation(rule => {
+    fills.push([context.fillStyle, rule]);
+  });
+  const strokes: unknown[] = [];
+  jest.spyOn(context, 'stroke').mockImplementation(() => {
+    strokes.push(context.strokeStyle);
+  });
+  const moveTo = jest.spyOn(context, 'moveTo');
+
+  renderer.render();
+
+  expect(fills).toEqual([
+    ['#ffffff', 'evenodd'],
+    ['#000000', 'evenodd'],
+  ]);
+  expect(strokes).toEqual(['#ff0000']);
+  // Three regions filled and outlined, and none off the canvas
+  expect(moveTo).toHaveBeenCalledTimes(6);
 });

@@ -12,9 +12,9 @@ rows.
 
 gigaplot draws with WebGPU, and falls back to Canvas 2D where WebGPU is not
 available. Sources and renderers can be swapped, and the library does not depend
-on Deephaven. It supports scatter, line, area, OHLC, candlestick, and gantt
-plots in 2D, and scatter and line plots in 3D. 2D axes can use log, exponential, power,
-or business calendar scales, and plots can be layered, with a second y axis on
+on Deephaven. It supports scatter, line, area, OHLC, candlestick, gantt, and
+choropleth plots in 2D, and scatter and line plots in 3D. 2D axes can use log, exponential, power,
+Mercator, or business calendar scales, and plots can be layered, with a second y axis on
 the right or a second x axis along the top.
 
 ## Why gigaplot
@@ -163,6 +163,45 @@ gp.layer(
 
 See the
 [plugin's layering examples](deephaven-plugin-gigaplot/README.md#layers-and-twin-axes).
+
+### Maps
+
+Choropleths color the regions of a map, such as counties or countries, by a
+value each. Outlines are triangulated and uploaded once, so a ticking table
+only uploads its values: every US county ticking ten times a second sends a
+few kilobytes a frame to the GPU. Maps too detailed to draw whole are
+downsampled like any other plot. Outlines are simplified to the pixel without
+opening cracks between neighbours, and regions too small to see merge into
+cells of about a pixel, colored by their mean, so a million hexagons zoomed out
+draw as about as many squares as there are pixels, and resolve as you zoom in.
+A Mercator axis and an aspect ratio keep shapes true, and points and lines can
+be layered over the map.
+
+```ts
+import {
+  ChoroplethDataSource,
+  createMercatorScale,
+  regionGeometryFromGeoJSON,
+} from "gigaplot";
+
+const { geometry, ids } = regionGeometryFromGeoJSON(countries, {
+  nameKey: "name",
+  unwrapLongitude: true,
+});
+const source = new ChoroplethDataSource(
+  [{ id: "gdp", name: "GDP", geometry, values }],
+  { yScale: createMercatorScale() },
+);
+// Recolors the same outlines
+source.setValues("gdp", nextValues);
+```
+
+```python
+gp.choropleth(rates, locations="Fips", color="Rate", geojson=counties, name_key="name")
+```
+
+See [downsampling](packages/gigaplot/docs/downsampling.md#choroplethdownsampler-default-for-choropleth)
+and the [plugin's map examples](deephaven-plugin-gigaplot/README.md#choropleth-maps).
 
 ## Gallery
 

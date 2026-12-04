@@ -67,6 +67,12 @@ export interface PlotProps {
   xScale?: PlotScale;
   /** The y axis' scale, in place of the source's, such as a log scale. */
   yScale?: PlotScale;
+  /**
+   * Keeps a unit along y this many times the screen size of a unit along x,
+   * in place of the source's, such as 1 for a map. Changing it recreates the
+   * plot.
+   */
+  aspectRatio?: number;
   className?: string;
   style?: CSSProperties;
   onRendererChanged?: (name: string) => void;
@@ -100,6 +106,7 @@ export function Plot({
   legendPosition,
   xScale,
   yScale,
+  aspectRatio,
   className,
   style,
   onRendererChanged,
@@ -164,6 +171,7 @@ export function Plot({
         legendPosition: legendPositionRef.current,
         xScale: scalesRef.current.xScale,
         yScale: scalesRef.current.yScale,
+        aspectRatio,
       });
       plotView.addEventListener('rendererchanged', ({ name }) =>
         callbacksRef.current.onRendererChanged?.(name)
@@ -194,6 +202,7 @@ export function Plot({
       interactive,
       wheel,
       smoothZoom,
+      aspectRatio,
     ]
   );
 

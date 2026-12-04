@@ -200,6 +200,9 @@ const EXAMPLES = [
   "gantt",
   "gantt-schedule",
   "gantt-cluster",
+  "choropleth-counties",
+  "choropleth-world",
+  "choropleth-hex",
   "downsample",
   "streaming",
   "scatter-3d",
@@ -367,6 +370,24 @@ test("ticks a million job gantt chart, growing running jobs", async ({
   await page.getByTestId("toggle-streaming").click();
   await expect(page.getByTestId("toggle-streaming")).toHaveText("Stop stream");
   await page.waitForTimeout(1000);
+  await page.getByTestId("toggle-streaming").click();
+  await expectReady(page);
+  await expect
+    .poll(async () => (await canvas.screenshot()).equals(before))
+    .toBe(false);
+  await expect(page.getByTestId("plot-error")).toHaveCount(0);
+});
+
+test("recolors a ticking choropleth in place", async ({ page }) => {
+  await page.getByTestId("renderer-select").selectOption("canvas");
+  await page.getByTestId("example-choropleth-counties").click();
+  await expectReady(page);
+  await expectDrawn(page);
+
+  const canvas = page.locator(DATA_CANVAS);
+  const before = await canvas.screenshot();
+  await page.getByTestId("toggle-streaming").click();
+  await page.waitForTimeout(500);
   await page.getByTestId("toggle-streaming").click();
   await expectReady(page);
   await expect
@@ -605,6 +626,19 @@ test.describe("hover", () => {
 
     // The Renderer task, partway down and across
     await hoverDataAt(page, 0.49, 0.46);
+    await expect.poll(() => getHoverInkFraction(page)).toBeGreaterThan(0.002);
+  });
+
+  test("only shows a choropleth tooltip over a region", async ({ page }) => {
+    await page.getByTestId("example-choropleth-hex").click();
+    await expectReady(page);
+    await expectDrawn(page);
+    // The grid is taller than it is wide, so the plot's left edge is empty
+    await hoverDataAt(page, 0.02, 0.5);
+    await page.waitForTimeout(200);
+    expect(await getHoverInkFraction(page)).toBe(0);
+
+    await hoverDataAt(page, 0.5, 0.5);
     await expect.poll(() => getHoverInkFraction(page)).toBeGreaterThan(0.002);
   });
 

@@ -6,8 +6,11 @@ import {
   GANTT_SHADER,
   LINE_SHADER,
   OHLC_SHADER,
+  REGION_BORDER_SHADER,
+  REGION_FILL_SHADER,
   SCATTER_SHADER,
 } from './shaders';
+import { REGION_VERTEX_BYTES } from '../regionTriangles';
 import { LINE_3D_SHADER, SCATTER_3D_SHADER } from './shaders3d';
 
 const log = Log.module('sharedWebGpu');
@@ -30,6 +33,15 @@ export interface SharedWebGpu {
   areaFillPipeline: GPURenderPipeline;
   /** Draws `gantt` bars. */
   ganttPipeline: GPURenderPipeline;
+  /**
+   * The uniforms, a storage buffer of region values, and a color scale
+   * uniform at binding 2.
+   */
+  regionBindGroupLayout: GPUBindGroupLayout;
+  /** Fills `choropleth` regions from a vertex and index buffer of triangles. */
+  regionFillPipeline: GPURenderPipeline;
+  /** Outlines `choropleth` regions, an instanced segment per edge. */
+  regionBorderPipeline: GPURenderPipeline;
   /** Writes the depth of the opaque part of `scatter3d` points, and no color. */
   scatter3DDepthPipeline: GPURenderPipeline;
   /** Draws `scatter3d` points, depth tested against what the depth pass wrote. */
@@ -84,6 +96,26 @@ function createPipelines(
   });
   const fillLayout = device.createPipelineLayout({
     bindGroupLayouts: [fillBindGroupLayout],
+  });
+
+  const regionBindGroupLayout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, // eslint-disable-line no-bitwise
+        buffer: { type: 'uniform' },
+      },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.VERTEX,
+        buffer: { type: 'read-only-storage' },
+      },
+      {
+        binding: 2,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, // eslint-disable-line no-bitwise
+        buffer: { type: 'uniform' },
+      },
+    ],
   });
 
   const blend: GPUBlendState = {
@@ -151,8 +183,39 @@ function createPipelines(
     },
   } as const;
 
+  const regionFillModule = device.createShaderModule({
+    code: REGION_FILL_SHADER,
+  });
+  const regionFillPipeline = device.createRenderPipeline({
+    layout: device.createPipelineLayout({
+      bindGroupLayouts: [regionBindGroupLayout],
+    }),
+    vertex: {
+      module: regionFillModule,
+      entryPoint: 'vertexMain',
+      buffers: [
+        {
+          arrayStride: REGION_VERTEX_BYTES,
+          attributes: [
+            { shaderLocation: 0, offset: 0, format: 'float32x2' },
+            { shaderLocation: 1, offset: 8, format: 'uint32' },
+          ],
+        },
+      ],
+    },
+    fragment: {
+      module: regionFillModule,
+      entryPoint: 'fragmentMain',
+      targets: [{ format, blend }],
+    },
+    primitive: { topology: 'triangle-list' },
+  });
+
   return {
     bindGroupLayout,
+    regionBindGroupLayout,
+    regionFillPipeline,
+    regionBorderPipeline: createPipeline(REGION_BORDER_SHADER),
     scatterPipeline: createPipeline(SCATTER_SHADER),
     linePipeline: createPipeline(LINE_SHADER),
     ohlcPipeline: createPipeline(OHLC_SHADER),

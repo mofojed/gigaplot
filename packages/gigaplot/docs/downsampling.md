@@ -157,6 +157,52 @@ plot: drawing, labelling, and hovering scan every bar the plot holds on each
 frame, so a long schedule in a large window is cheaper downsampled to the bars
 in view.
 
+### `choroplethDownsampler` (default for `choropleth`)
+
+A choropleth with up to `CHOROPLETH_MAX_WHOLE_VERTICES` vertices and
+`CHOROPLETH_MAX_WHOLE_REGIONS` regions is returned whole, and complete, so
+panning needs no request and value updates apply directly. A larger one is
+reduced three ways, so what a plot holds grows with its pixels rather than
+its regions:
+
+- **Levels of detail.** Outlines are snapped to a grid at most
+  `CHOROPLETH_GRID_PIXELS` of a pixel, a power of two fraction of the
+  geometry's extent, dropping vertices that land on the one before, and rings
+  left with no area. Neighbouring regions share the vertices of their common
+  border, which snap to the same place, so simplifying opens no cracks between
+  them, as vector map tiles do. Once a level would keep nearly every vertex,
+  from a sample of edge lengths and region sizes, it and every finer level use
+  the original outlines.
+- **Merged cells.** Regions smaller than two to four pixels across, or left
+  with no area, are merged into cells of one to two pixels by where their
+  label point falls,
+  and each cell is drawn as a square of the mean of its regions' values,
+  weighted by area. A million hexagons zoomed out draw as a few hundred
+  thousand squares, with no holes where small regions were, and hover reports
+  the mean and how many regions it stands for. Cells are not outlined.
+- **Windows.** A level still too large to return whole returns only the
+  regions whose bounds meet a window around the viewport, aligned to tiles
+  about a quarter of the viewport across. A window is reused while it covers
+  the viewport and is no more than 16 times the area a new one would be, so
+  panning within it, and zooming in until the next level of detail, return
+  the same regions.
+
+Levels, windows, and their outlines are cached by geometry and scales, so a
+request whose values have changed but whose outlines have not returns the same
+geometry object, and renderers, which keep their triangles by its identity,
+upload only the values that changed, often none while panning. A window
+records that its polygons are copies of its level's, with `setRegionSubset`,
+so a polygon earcut has triangulated for one window is reused by the next. On
+a scale that is not linear, a window's outlines are mapped back to data units
+only if something reads them, since a plot maps them straight to the plot
+units it finds cached. A ticking choropleth of a million regions costs
+the gathering of their values, about 10 ms, and the upload of what is drawn.
+The first request at a new level of detail snaps every vertex once.
+
+Outlines are snapped in the request's scales, as they are drawn, such as on a
+Mercator axis, and returned in data units. The result is complete only when it
+is the input itself.
+
 ### `identityDownsampler`
 
 Returns the input untouched. Useful for small series and tests.

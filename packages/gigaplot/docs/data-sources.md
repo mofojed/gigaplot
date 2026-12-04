@@ -150,6 +150,25 @@ generator. A series' style can set `barHeight`, as a fraction of a row, such
 as thin bars for the summaries of a schedule, and `barLabels`, which labels
 each bar with its row's name beside its end, for one bar per row.
 
+`choropleth` series carry a `geometry`, the outlines of their regions, packed
+into flat arrays by `RegionGeometryBuilder`, `createRegionGeometry`, or
+`regionGeometryFromGeoJSON`, and a `value` array with a row per region, which
+picks its color. `x` and `y` are a point inside each region, which hover
+reports. Build them with `choroplethSeriesData(geometry, values)`. Geometry is
+immutable and shared by reference: a renderer keeps its triangles, and a
+downsampler its levels of detail, by its identity, so a choropleth whose values
+tick sends `update` deltas of `value`, and only `replace` when its regions
+change, with a new geometry. A plot asks again for a replaced choropleth, so
+its new regions are downsampled. A descriptor's `valueRange`, the range of all
+of its values, keeps colors from shifting as downsampling averages extremes
+away; `StaticDataSource` and `ChoroplethDataSource` fill it in.
+
+`regionGeometryFromGeoJSON` reads polygons and multipolygons, a region per
+feature, by `idKey`, as plotly's `featureidkey`, and names them by `nameKey`.
+With `unwrapLongitude`, rings crossing the antimeridian are joined across it
+rather than drawn the long way round, and rings around a pole are closed
+through it, as Natural Earth's Russia, Fiji, and Antarctica need.
+
 `area` series are filled from `y` down to an optional `base` array, or to zero
 without one. To stack areas, a source sends each one's running total as `y` and
 the total below it as `base`, and sets `stacked` on its descriptor, so hover
@@ -164,13 +183,17 @@ each area's base is exactly the top of the one below.
 - **`LayeredDataSource`** — several sources drawn together as layers, each
   against the axes it names. Series ids are prefixed with their layer's index.
   See [architecture](architecture.md#axes).
+- **`ChoroplethDataSource`** — `choropleth` series whose values change, such as
+  a map of live readings: `setValues` updates values in place with an `update`
+  delta and follows the value range, and `setGeometry` replaces the regions.
+  Its shape has an `aspectRatio` of 1, as a map is drawn.
 - **`StreamingDataSource`** — a seeded random walk that appends over time and
   emits `append` deltas. With `maxPoints`, it keeps a rolling window and also
   emits `trimStart` deltas. `tick()` drives it manually so tests do not need
   timers.
 
-Both are seeded, which is what keeps the demo app and its e2e tests
-deterministic.
+The generated ones are seeded, which is what keeps the demo app and its e2e
+tests deterministic.
 
 ## Adapting Deephaven
 

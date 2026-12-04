@@ -104,6 +104,9 @@ describe('reading the theme from CSS', () => {
       tooltipTextColor: '#080808',
       // Hover labels are outlined like the plot area
       tooltipBorderColor: '#040404',
+      // Regions are cut apart in the plot's background
+      regionBorderColor: '#020202',
+      regionMissingColor: '#030303',
     });
   });
 
@@ -111,12 +114,14 @@ describe('reading the theme from CSS', () => {
     expect(PLOT_THEME_CSS_VARIABLES).toEqual({
       backgroundColor: '--dh-color-chart-bg',
       plotBackgroundColor: '--dh-color-chart-plot-bg',
+      regionBorderColor: '--dh-color-chart-plot-bg',
       gridColor: '--dh-color-chart-grid',
       axisColor: '--dh-color-chart-axis-line',
       tickLabelColor: '--dh-color-chart-axis-line-zero',
       legendTextColor: '--dh-color-chart-legend-fg',
       axisTitleColor: '--dh-color-chart-title',
       colorway: '--dh-color-chart-colorway',
+      regionMissingColor: '--dh-color-chart-grid',
       ohlcIncreasingColor: '--dh-color-chart-ohlc-increase',
       ohlcDecreasingColor: '--dh-color-chart-ohlc-decrease',
       tooltipBackgroundColor: '--dh-color-tooltip-bg',

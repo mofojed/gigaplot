@@ -5,8 +5,10 @@ import {
   type Bounds,
   type PlotAxisSide,
   type PlotShape,
+  type SeriesData,
 } from '../model/PlotTypes';
 import { getGanttBarRect } from '../renderers/ganttBars';
+import { formatRegionValue } from '../renderers/colorScale';
 import { formatValue } from '../scale/ticks';
 import { parseColor } from '../theme/parseColor';
 import type { PlotTheme } from '../theme/PlotTheme';
@@ -48,6 +50,8 @@ export interface HoverPaintInput {
   options: ResolvedTooltipOptions;
   /** The box being dragged out to zoom to, in pixels from the container. */
   zoomBox?: Box;
+  /** The data the renderer draws, to outline a hovered region with. */
+  getSeriesData?: (seriesId: string) => SeriesData | undefined;
 }
 
 /** A row of the tooltip box. Rows without a color have no swatch. */
@@ -94,6 +98,11 @@ function isSameColumn(a: number, b: number): boolean {
 /** True for a hovered `gantt` bar, which spans from `x` to `xEnd`. */
 function isGanttPoint(point: PlotHoverPoint): boolean {
   return point.xEnd != null;
+}
+
+/** True for a hovered `choropleth` region. */
+function isRegionPoint(point: PlotHoverPoint): boolean {
+  return point.type === 'choropleth';
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -196,17 +205,17 @@ export class HoverPainter {
       return;
     }
     // Lines snap to their nearest point, which may sit just outside the
-    // view. A gantt bar under the cursor is in view even if its start is not,
-    // so it is placed at its start or row as near as the view allows.
+    // view. A gantt bar or region under the cursor is in view even if its
+    // start or middle is not, so it is placed as near as the view allows.
     const visible = hover.points
       .map((point): VisiblePoint => {
         const x = HoverPainter.toScreenX(input, point, point.x);
         const y = HoverPainter.toScreenY(input, point, point.y);
-        const isGantt = isGanttPoint(point);
+        const isClamped = isGanttPoint(point) || isRegionPoint(point);
         return {
           point,
-          x: isGantt ? clamp(x, area.left, area.left + area.width) : x,
-          y: isGantt ? clamp(y, area.top, area.top + area.height) : y,
+          x: isClamped ? clamp(x, area.left, area.left + area.width) : x,
+          y: isClamped ? clamp(y, area.top, area.top + area.height) : y,
           xAxis: HoverPainter.getAxis(
             input,
             point.xAxis ?? PRIMARY_X_AXIS,
@@ -448,6 +457,55 @@ export class HoverPainter {
     context.restore();
   }
 
+  /**
+   * Outlines a hovered region, as drawn, in the tooltip's text color, like a
+   * gantt bar.
+   */
+  private paintRegionMarker(
+    input: HoverPaintInput,
+    point: PlotHoverPoint
+  ): void {
+    const context = this.context as CanvasRenderingContext2D;
+    const { area, theme } = input;
+    const geometry = input.getSeriesData?.(point.seriesId)?.geometry;
+    const { region } = point;
+    if (
+      geometry == null ||
+      region == null ||
+      region >= geometry.regionStarts.length - 1
+    ) {
+      return;
+    }
+    const { coordinates, ringStarts, polygonStarts, regionStarts } = geometry;
+    context.save();
+    context.beginPath();
+    context.rect(area.left, area.top, area.width, area.height);
+    context.clip();
+    context.beginPath();
+    for (
+      let ring = polygonStarts[regionStarts[region]];
+      ring < polygonStarts[regionStarts[region + 1]];
+      ring += 1
+    ) {
+      for (let v = ringStarts[ring]; v < ringStarts[ring + 1]; v += 1) {
+        const x = HoverPainter.toScreenX(input, point, coordinates[v * 2]);
+        const y = HoverPainter.toScreenY(input, point, coordinates[v * 2 + 1]);
+        if (v === ringStarts[ring]) {
+          context.moveTo(x, y);
+        } else {
+          context.lineTo(x, y);
+        }
+      }
+      context.closePath();
+    }
+    context.strokeStyle = theme.tooltipTextColor;
+    context.lineWidth = theme.hoverGuideWidth;
+    context.lineJoin = 'round';
+    context.setLineDash([]);
+    context.stroke();
+    context.restore();
+  }
+
   private paintMarkers(input: HoverPaintInput, visible: VisiblePoint[]): void {
     const context = this.context as CanvasRenderingContext2D;
     const { theme } = input;
@@ -455,6 +513,8 @@ export class HoverPainter {
       const { point, x, y } = visible[i];
       if (isGanttPoint(point)) {
         this.paintGanttMarker(input, point);
+      } else if (isRegionPoint(point)) {
+        this.paintRegionMarker(input, point);
       } else {
         context.lineWidth = theme.hoverGuideWidth;
         context.strokeStyle = theme.plotBackgroundColor;
@@ -646,16 +706,33 @@ export class HoverPainter {
     const isHeaderRow = isGanttPoint(headerPoint);
     const getYAxisId = (point: PlotHoverPoint): string =>
       point.yAxis ?? PRIMARY_Y_AXIS;
+    const getRegionTitle = (point: PlotHoverPoint): string => {
+      if (point.count != null) {
+        return `Mean of ${point.count} regions`;
+      }
+      return (
+        point.label ??
+        `(${this.formatX(input, point, point.x)}, ${this.formatY(
+          input,
+          point,
+          point.y
+        )})`
+      );
+    };
     const headerValue = isHeaderRow
       ? this.formatY(input, headerPoint, headerPoint.y)
       : this.formatX(input, headerPoint, headerPoint.x);
     const headerLabel = isHeaderRow
       ? HoverPainter.getAxis(input, getYAxisId(headerPoint), 'y').label
       : HoverPainter.getAxis(input, getXAxisId(headerPoint), 'x').label;
-    const header =
+    let header =
       headerLabel != null && headerLabel !== ''
         ? `${headerLabel}: ${headerValue}`
         : headerValue;
+    // A region heads the box with its name
+    if (isRegionPoint(headerPoint)) {
+      header = getRegionTitle(headerPoint);
+    }
     const rows: TooltipRow[] = [];
     const addGanttRows = (point: PlotHoverPoint): void => {
       const isInHeaderRow =
@@ -676,6 +753,25 @@ export class HoverPainter {
     const addRows = (point: PlotHoverPoint): void => {
       if (isGanttPoint(point)) {
         addGanttRows(point);
+        return;
+      }
+      if (isRegionPoint(point)) {
+        const descriptor = input.shape.series.find(
+          series => series.id === point.seriesId
+        );
+        rows.push({
+          color: point.color,
+          // Regions under another heading are listed by their own name
+          name: point === headerPoint ? point.name : getRegionTitle(point),
+          value:
+            descriptor != null
+              ? formatRegionValue(
+                  descriptor,
+                  input.getSeriesData?.(point.seriesId),
+                  point.value ?? Number.NaN
+                )
+              : `${point.value}`,
+        });
         return;
       }
       const isHeaderX =

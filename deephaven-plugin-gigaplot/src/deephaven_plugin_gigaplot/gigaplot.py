@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Sequence, TypedDict, Union
 
-from deephaven import agg, ui
+from deephaven import agg, new_table, ui
 from deephaven import updateby as uby
+from deephaven.column import string_col
 from deephaven.table import Table
 from deephaven.time import to_j_duration
 from deephaven.ui.elements import FunctionElement
 
-from .scales import Scale, ScaleLike, _parse_scale
+from .scales import MercatorScale, Scale, ScaleLike, _parse_scale
 from .downsample import (
     Downsampler,
     Viewport,
@@ -35,8 +37,10 @@ __all__ = [
     "TooltipPart",
     "Wheel",
     "area",
+    "Projection",
     "axis",
     "candlestick",
+    "choropleth",
     "gantt",
     "layer",
     "line",
@@ -51,12 +55,31 @@ _VIEWPORT_KEYS = ("x_min", "x_max", "x_bin", "y_min", "y_max", "y_bin")
 _ORIGIN_KEYS = ("x_origin", "y_origin")
 
 SeriesType = Literal[
-    "line", "scatter", "area", "ohlc", "candlestick", "gantt", "scatter3d", "line3d"
+    "line",
+    "scatter",
+    "area",
+    "ohlc",
+    "candlestick",
+    "gantt",
+    "choropleth",
+    "scatter3d",
+    "line3d",
 ]
 
 # Must match the columns TableDataSource.ts reads for gantt plots
 _GANTT_ROW = "__GigaplotRow"
 _GANTT_GROUP = "__GigaplotGroup"
+
+# Must match GEOJSON_COLUMN in ChoroplethTableSource.ts
+_GEOJSON_COLUMN = "GeoJSON"
+
+Projection = Literal["mercator", "equirectangular"]
+"""
+How a choropleth's longitudes and latitudes are placed: "mercator", as web
+maps are, or "equirectangular", latitude straight up.
+"""
+
+_PROJECTIONS = ("mercator", "equirectangular")
 
 TooltipPart = Literal["box", "markers", "guides", "x_axis_label", "y_axis_labels"]
 """A part of what is drawn while hovering a plot."""
@@ -446,6 +469,18 @@ class _Layer:
     color_map: Mapping[str, str] | None = None
     visible_rows: int | None = None
     visible_span: float | None = None
+    # A choropleth's regions: GeoJSON as JSON text, or a URL the browser
+    # fetches, how features are matched and named, and how they are drawn.
+    # Its values are in y, and x is its location column.
+    geojson_text: str | None = None
+    geojson_url: str | None = None
+    feature_id_key: str = "id"
+    name_key: str | None = None
+    unwrap_longitude: bool = False
+    color_scale: tuple[str, ...] | None = None
+    range_color: tuple[float, float] | None = None
+    border_color: str | None = None
+    border_width: float | None = None
 
 
 @dataclass(frozen=True)
@@ -606,8 +641,8 @@ def _resolve_plot(plot: Plot) -> _ResolvedPlot:
 class Plot(FunctionElement):
     """
     A 2D plot of one or more layers, as :func:`line`, :func:`scatter`,
-    :func:`area`, :func:`ohlc`, :func:`candlestick`, :func:`gantt`, and
-    :func:`layer` make.
+    :func:`area`, :func:`ohlc`, :func:`candlestick`, :func:`gantt`,
+    :func:`choropleth`, and :func:`layer` make.
     Render it like any other element, or layer it with others.
     """
 
@@ -790,6 +825,14 @@ def _gantt_groups(table: Table, by: str) -> Table:
     return _numbered(table, by, _GANTT_GROUP, 0, 1)
 
 
+def _geojson_table(text: str) -> Table:
+    """
+    A one row table of GeoJSON, which the client fetches once, so rendering
+    the plot again, as zooming a layer over it does, does not send it again.
+    """
+    return new_table([string_col(_GEOJSON_COLUMN, [text])])
+
+
 def _use_layer(
     layer: _Layer, x_axis: str, y_axis: str, scales: dict[str, Scale]
 ) -> dict[str, Any]:
@@ -807,7 +850,17 @@ def _use_layer(
     downsample, stacked, groupnorm = layer.downsample, layer.stacked, layer.groupnorm
     x_end, by = layer.x_end, layer.by
     is_gantt = type == "gantt"
+    is_choropleth = type == "choropleth"
     category = y[0] if is_gantt and y else None
+    # Called on every render, like every hook, even though only choropleths need it
+    geojson_table = ui.use_memo(
+        lambda: (
+            _geojson_table(layer.geojson_text)
+            if layer.geojson_text is not None
+            else None
+        ),
+        [layer.geojson_text],
+    )
     x_scale, y_scale = scales.get("x_scale"), scales.get("y_scale")
     # Gantt rows and series are numbered on the server, so it can bin by them.
     # Called on every render, like every hook, even though only gantt needs it.
@@ -900,8 +953,29 @@ def _use_layer(
     )
 
     opens, highs, lows, closes = ohlc if ohlc is not None else (None,) * 4
+    choropleth_props = (
+        {
+            "locations": x,
+            "geojson": geojson_table,
+            "geojsonUrl": layer.geojson_url,
+            "featureIdKey": layer.feature_id_key,
+            "nameKey": layer.name_key,
+            "unwrapLongitude": layer.unwrap_longitude,
+            "colorScale": (
+                list(layer.color_scale) if layer.color_scale is not None else None
+            ),
+            "rangeColor": (
+                list(layer.range_color) if layer.range_color is not None else None
+            ),
+            "color": [layer.border_color] if layer.border_color is not None else None,
+            "size": layer.border_width,
+        }
+        if is_choropleth
+        else {}
+    )
     # Nested props are not renamed, so these keys are already as the client reads them
     return {
+        **choropleth_props,
         "table": plot_table,
         # Lets the client tell when the table matches the viewport it last asked for
         "viewport": viewport if is_downsampled else None,
@@ -1647,6 +1721,175 @@ def gantt(
             ),
             visible_rows=visible_rows,
             visible_span=_parse_span(table, x_start, visible_span),
+        ),
+        title,
+        tooltip,
+        legend_position,
+        wheel,
+    )
+
+
+def choropleth(
+    table: Table,
+    locations: str,
+    color: str,
+    geojson: Mapping[str, Any] | str,
+    feature_id_key: str = "id",
+    name_key: str | None = None,
+    title: str | None = None,
+    color_scale: Sequence[str] | None = None,
+    range_color: Sequence[float] | None = None,
+    projection: Projection | None = "mercator",
+    x_title: str | None = None,
+    y_title: str | None = None,
+    tooltip: bool | Sequence[TooltipPart] | None = None,
+    legend_position: LegendPosition | None = None,
+    x_axis: AxisRef | None = None,
+    y_axis: AxisRef | None = None,
+    border_color: str | None = None,
+    border_width: float | None = None,
+    wheel: Wheel | None = None,
+) -> Plot:
+    """
+    Color the regions of a map, such as countries or counties, by a value
+    from each row of a table. Rows are matched to the GeoJSON features whose
+    id is in ``locations``, and a color bar beside the plot shows what the
+    colors mean. Hovering a region lists its name and value.
+
+    The outlines are sent to the browser once, and every update of a ticking
+    table only recolors them. Zoomed out, outlines are simplified to the
+    pixel, and regions too small to see are merged into cells of about a
+    pixel, colored by their mean, so maps of many thousands of detailed
+    regions stay quick to draw.
+
+    Examples:
+        Countries, by a value per ISO code in a table::
+
+            choropleth(
+                stats, locations="Iso", color="Gdp", geojson=countries,
+                feature_id_key="properties.ISO_A3", name_key="NAME",
+            )
+
+        Cities over the map, on the same axes::
+
+            layer(
+                choropleth(rates, locations="Fips", color="Rate", geojson=counties),
+                scatter(cities, x="Lon", y="Lat"),
+            )
+
+    Args:
+        table: The table to plot, a row per region. Ticking tables recolor
+            the map live.
+        locations: The column of each row's region id, matched against each
+            feature's id. Numbers are matched as they print, so pad codes that
+            start with zeros, such as FIPS codes, as strings.
+        color: The numeric column whose value colors each row's region.
+            Regions without a row, or with a null value, are drawn in the
+            theme's color for missing values.
+        geojson: A GeoJSON ``FeatureCollection`` of polygons and multipolygons,
+            as a dict or JSON text, or the URL of one, which the browser
+            fetches. Coordinates are longitude and latitude.
+        feature_id_key: Where each feature's id is: "id", the default, or a
+            property, as "properties.NAME", like plotly's ``featureidkey``.
+        name_key: The property naming each region in tooltips, such as
+            "name". Defaults to its id.
+        title: Optional title for the plot.
+        color_scale: The colors of the values, from lowest to highest, as CSS
+            colors spaced evenly. Defaults to the theme's, Plasma.
+        range_color: The (min, max) values the ends of the color scale stand
+            for, so colors do not shift as a ticking table's extremes move.
+            Defaults to the range of the values.
+        projection: How longitude and latitude are placed: "mercator", the
+            default, as web maps are, or "equirectangular", latitude straight
+            up. Either way the map keeps its shape as the plot is sized. Pass
+            None for GeoJSON that is not longitude and latitude, such as a
+            floor plan, which is drawn on plain x and y axes.
+        x_title: Title for the x axis. Defaults to "Longitude" with a
+            projection, and to none without. Pass an empty string to hide it.
+        y_title: Title for the y axis. Defaults to "Latitude" for a
+            projection.
+        tooltip: What to draw while hovering the plot. True lists the hovered
+            region's name and value and outlines it, and False draws nothing.
+            To choose, pass the parts to draw, as :func:`line` takes.
+        legend_position: Where to draw the legend of plots layered over the
+            map, as :func:`line` takes.
+        x_axis: The x axis to draw against, for layering with :func:`layer`,
+            as :func:`line` takes.
+        y_axis: The y axis to draw against, as :func:`line` takes. Plots
+            layered on the map's axes share its projection.
+        border_color: The CSS color of the regions' outlines. Defaults to the
+            plot's background.
+        border_width: The width of the regions' outlines, in pixels. Zero
+            draws none.
+        wheel: What the mouse wheel does: "zoom", the default, or "pan".
+
+    Returns:
+        The plot, to render, or to draw with others with :func:`layer`.
+    """
+    for name, column in (("locations", locations), ("color", color)):
+        if not isinstance(column, str) or not column:
+            raise ValueError(f"{name} must be a column name, got {column!r}")
+    if projection is not None and projection not in _PROJECTIONS:
+        raise ValueError(
+            f"projection must be one of {list(_PROJECTIONS)} or None, got {projection!r}"
+        )
+    geojson_text: str | None = None
+    geojson_url: str | None = None
+    if isinstance(geojson, str):
+        if geojson.lstrip().startswith(("{", "[")):
+            geojson_text = geojson
+        else:
+            geojson_url = geojson
+    elif isinstance(geojson, Mapping):
+        geojson_text = json.dumps(geojson, separators=(",", ":"))
+    else:
+        raise ValueError(
+            f"geojson must be a GeoJSON dict, JSON text, or a URL, got {type(geojson).__name__}"
+        )
+    if not isinstance(feature_id_key, str) or not feature_id_key:
+        raise ValueError(
+            f"feature_id_key must be 'id' or a property, got {feature_id_key!r}"
+        )
+    scale: tuple[str, ...] | None = None
+    if color_scale is not None:
+        if isinstance(color_scale, str):
+            raise ValueError("color_scale must be a list of CSS colors")
+        scale = tuple(str(each) for each in color_scale)
+        if not scale:
+            raise ValueError("color_scale needs at least one color")
+    value_range = (
+        tuple(_parse_range("range_color", range_color))
+        if range_color is not None
+        else None
+    )
+    if border_width is not None and float(border_width) < 0:
+        raise ValueError(f"border_width must not be negative, got {border_width!r}")
+    is_geographic = projection is not None
+    return _single(
+        _Layer(
+            table,
+            locations,
+            "choropleth",
+            (color,),
+            None,
+            x_axis,
+            y_axis,
+            # Without a projection there is no column to name an axis after
+            x_title if x_title is not None else "Longitude" if is_geographic else "",
+            y_title if y_title is not None else "Latitude" if is_geographic else "",
+            None,
+            MercatorScale() if projection == "mercator" else None,
+            # Outlines are simplified in the browser, where they are
+            False,
+            geojson_text=geojson_text,
+            geojson_url=geojson_url,
+            feature_id_key=feature_id_key,
+            name_key=name_key,
+            unwrap_longitude=is_geographic,
+            color_scale=scale,
+            range_color=value_range,  # type: ignore[arg-type]
+            border_color=border_color,
+            border_width=None if border_width is None else float(border_width),
         ),
         title,
         tooltip,

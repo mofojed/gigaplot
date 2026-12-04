@@ -44,7 +44,11 @@ import { observeThemeChanges } from '../theme/observeThemeChanges';
 import { AxisPainter, type PlotArea } from './AxisPainter';
 import { BarLabelPainter } from './BarLabelPainter';
 import { HoverPainter } from './HoverPainter';
-import { LegendPainter, type PlotLegendPosition } from './LegendPainter';
+import {
+  LegendPainter,
+  hasColorBar,
+  type PlotLegendPosition,
+} from './LegendPainter';
 import {
   findHover,
   hoverPointsEqual,
@@ -173,6 +177,13 @@ export interface PlotViewOptions {
   xScale?: PlotScale;
   /** The y axis' scale, in place of the shape's `yScale`, such as a log scale. */
   yScale?: PlotScale;
+  /**
+   * Keeps a unit along y this many times the screen size of a unit along x,
+   * in plot units, in place of the shape's `aspectRatio`, such as 1 for a
+   * map. The viewport widens along one axis to keep it, however the plot is
+   * sized, zoomed, or panned, and zooming over an axis zooms both.
+   */
+  aspectRatio?: number;
 }
 
 /** What the mouse wheel does: zoom about the cursor, or scroll the plot. */
@@ -240,7 +251,8 @@ function hoverToData(
         x: x.fromPlot(point.x),
         ...(point.xEnd != null ? { xEnd: x.fromPlot(point.xEnd) } : {}),
         y: y.fromPlot(point.y),
-        value: toY(point.value),
+        // A region's value is its color, not a place on the y axis
+        value: point.type === 'choropleth' ? point.value : toY(point.value),
         open: toY(point.open),
         high: toY(point.high),
         low: toY(point.low),
@@ -292,6 +304,11 @@ function mapsEqual(
 interface SeriesState {
   /** True when the renderer holds every point, so deltas can be applied directly. */
   complete: boolean;
+  /**
+   * True for series always drawn sharp, from outlines rather than points,
+   * such as a choropleth, which neither pixelate nor fade while zooming.
+   */
+  isSharp?: boolean;
   /** Data units per pixel column of the request the held data was made for. */
   xPerPixel: number;
   /** X range the held data covers. Its start is a pixel column boundary. */
@@ -339,6 +356,16 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   /** Width of the legend beside the plot, for the shape and theme it measured. */
   private legendWidthCache:
     { shape: PlotShape; theme: PlotTheme; width: number } | undefined;
+
+  /** Width of the color bars beside the plot, for the shape and theme it measured. */
+  private colorBarWidthCache:
+    { shape: PlotShape; theme: PlotTheme; width: number } | undefined;
+
+  /**
+   * Plot units of x per pixel the viewport was last kept at, to keep while
+   * resizing a plot with an aspect ratio, as a map shows more as it grows.
+   */
+  private aspectXPerPixel: number | undefined;
 
   private hoverCanvas: HTMLCanvasElement;
 
@@ -675,7 +702,8 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       this.tickLabelMargins
     );
     // The legend sits beside the plot, outside any axes on the right
-    const right = margins.right + this.getLegendWidth();
+    const right =
+      margins.right + this.getLegendWidth() + this.getColorBarWidth();
     return {
       area: {
         left: margins.left,
@@ -710,6 +738,68 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       this.legendWidthCache = { shape, theme, width };
     }
     return Math.min(width, Math.floor(this.width * MAX_LEGEND_WIDTH_FRACTION));
+  }
+
+  /** Space reserved at the right for the color bars of choropleth series. */
+  private getColorBarWidth(): number {
+    const { shape, theme } = this;
+    if (!shape.series.some(hasColorBar)) {
+      return 0;
+    }
+    const cache = this.colorBarWidthCache;
+    let width: number;
+    if (cache != null && cache.shape === shape && cache.theme === theme) {
+      width = cache.width;
+    } else {
+      const { renderer } = this;
+      width = this.legendPainter.measureColorBarWidth(
+        shape,
+        theme,
+        this.height - theme.margin.top - theme.margin.bottom,
+        id => renderer?.getSeriesData?.(id)
+      );
+      this.colorBarWidthCache = { shape, theme, width };
+    }
+    return Math.min(width, Math.floor(this.width * MAX_LEGEND_WIDTH_FRACTION));
+  }
+
+  /** The aspect ratio to keep, from the options or else the shape, if any. */
+  private getAspectRatio(): number | undefined {
+    const ratio = this.options.aspectRatio ?? this.dataShape.aspectRatio;
+    return ratio != null && ratio > 0 && Number.isFinite(ratio)
+      ? ratio
+      : undefined;
+  }
+
+  /**
+   * Widens a viewport along one axis, about its middle, so it keeps the
+   * aspect ratio and still shows all of `viewport`. With `xPerPixel`, the
+   * viewport is instead centered where it is at that zoom, as when resizing.
+   */
+  private fitAspect(viewport: Bounds, xPerPixel?: number): Bounds {
+    const ratio = this.getAspectRatio();
+    if (ratio == null || this.width <= 0 || this.height <= 0) {
+      return viewport;
+    }
+    const { width, height } = this.getPlotArea();
+    const xSpan = viewport.xMax - viewport.xMin;
+    const ySpan = viewport.yMax - viewport.yMin;
+    // A unit of y is `ratio` times the pixels of a unit of x
+    const perPixel =
+      xPerPixel ?? Math.max(xSpan / width, (ySpan / height) * ratio);
+    if (!(perPixel > 0) || !Number.isFinite(perPixel)) {
+      return viewport;
+    }
+    const xCenter = (viewport.xMin + viewport.xMax) / 2;
+    const yCenter = (viewport.yMin + viewport.yMax) / 2;
+    const halfWidth = (perPixel * width) / 2;
+    const halfHeight = ((perPixel / ratio) * height) / 2;
+    return {
+      xMin: xCenter - halfWidth,
+      xMax: xCenter + halfWidth,
+      yMin: yCenter - halfHeight,
+      yMax: yCenter + halfHeight,
+    };
   }
 
   /** Lays the plot out again if the plot area moved or resized since `previous`. */
@@ -1049,7 +1139,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     const { bounds } = this.shape;
     this.isHomeFromData = bounds == null && this.dataShape.bounds != null;
     if (bounds != null) {
-      this.homeViewport = padBounds(bounds);
+      this.homeViewport = this.fitAspect(padBounds(bounds));
       return;
     }
     let dataBounds: Bounds | undefined;
@@ -1063,7 +1153,9 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       });
     }
     this.homeViewport =
-      dataBounds != null ? padBounds(dataBounds) : DEFAULT_VIEWPORT;
+      dataBounds != null
+        ? this.fitAspect(padBounds(dataBounds))
+        : DEFAULT_VIEWPORT;
   }
 
   /**
@@ -1171,6 +1263,8 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.dataCanvas.style.width = `${area.width}px`;
     this.dataCanvas.style.height = `${area.height}px`;
     this.renderer?.resize(area.width, area.height, ratio);
+    this.refitAspect();
+    this.invalidate();
 
     // The pixel budget changed, so even complete series may need more detail
     this.scheduleDataRequest();
@@ -1194,7 +1288,9 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
    * Shows a region in plot units. `force` applies it even if the viewport is
    * already there, for when the axes besides the primary ones have moved.
    */
-  private applyViewport(viewport: Bounds, force = false): void {
+  private applyViewport(requested: Bounds, force = false): void {
+    const viewport = this.fitAspect(requested);
+    this.rememberAspectZoom(viewport);
     if (!force && boundsEqual(viewport, this.viewport)) {
       return;
     }
@@ -1207,6 +1303,40 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       this.scheduleDataRequest();
     }
     this.invalidate();
+  }
+
+  private rememberAspectZoom(viewport: Bounds): void {
+    if (this.getAspectRatio() != null && this.width > 0) {
+      this.aspectXPerPixel =
+        (viewport.xMax - viewport.xMin) / this.getPlotArea().width;
+    }
+  }
+
+  /**
+   * Keeps the aspect ratio through a resize: home is fitted again, and a
+   * plot the user has moved keeps its middle and zoom, showing more or less
+   * around it.
+   */
+  private refitAspect(): void {
+    if (this.getAspectRatio() == null) {
+      return;
+    }
+    const previous = this.viewport;
+    this.updateHomeViewport();
+    let viewport: Bounds;
+    if (this.isViewportPinned) {
+      viewport = this.fitAspect(this.viewport, this.aspectXPerPixel);
+    } else {
+      viewport = this.homeViewport;
+    }
+    this.rememberAspectZoom(viewport);
+    if (boundsEqual(previous, viewport)) {
+      return;
+    }
+    this.viewport = viewport;
+    this.syncAxisLinks(!this.isViewportPinned);
+    this.pushViewport();
+    this.emit('viewportchanged', { viewport: this.getViewport() });
   }
 
   private hasIncompleteSeries(): boolean {
@@ -1331,17 +1461,19 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
           },
       this.getPlacedAxes()
     );
+    const { renderer } = this;
     this.legendPainter.paint(
       this.width,
       this.height,
       this.getPlotArea(),
       this.shape,
       this.theme,
-      this.legendPosition
+      this.legendPosition,
+      this.getColorBarWidth(),
+      id => renderer?.getSeriesData?.(id)
     );
     const isFading = this.updateSeriesResolutions(now);
-    this.renderer?.render();
-    const { renderer } = this;
+    renderer?.render();
     this.barLabelPainter.paint({
       width: this.width,
       height: this.height,
@@ -1397,6 +1529,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       hover,
       options: this.tooltip,
       zoomBox: this.getZoomBoxRect(),
+      getSeriesData: id => renderer?.getSeriesData?.(id),
     });
     if (!hoverPointsEqual(previous, hover)) {
       this.emit('hover', { hover: hoverToData(hover, this.scales) });
@@ -1419,7 +1552,9 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       ...hover,
       points: hover.points.map(point => {
         const { y } = getSeriesScales(point, this.scales);
-        return point.value == null || isLinearScale(y)
+        return point.value == null ||
+          isLinearScale(y) ||
+          point.type === 'choropleth'
           ? point
           : {
               ...point,
@@ -1546,7 +1681,11 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   /** The pixel grid to tell the renderer a series' data was made for. */
   private getResolution(state: SeriesState): SeriesResolution | undefined {
     // Complete data is exact at any zoom, so only downsampled data goes stale
-    if (this.options.smoothZoom === false || state.complete) {
+    if (
+      this.options.smoothZoom === false ||
+      state.complete ||
+      state.isSharp === true
+    ) {
       return undefined;
     }
     return {
@@ -1666,6 +1805,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
         const coverageMax = coverage && seriesScales.x.toPlot(coverage.max);
         const state: SeriesState = {
           complete: result.complete,
+          ...(descriptor.type === 'choropleth' ? { isSharp: true } : {}),
           xPerPixel: xResolution,
           xCoverage:
             coverageMin != null &&
@@ -1810,9 +1950,18 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       return;
     }
     // Deltas index into the source's data, so they only line up when the
-    // renderer is holding a complete copy of the series
+    // renderer is holding a complete copy of the series. New regions for a
+    // choropleth may be too many to draw whole, so they are asked for again,
+    // for the source to downsample.
+    const choropleths = new Set(
+      this.shape.series
+        .filter(descriptor => descriptor.type === 'choropleth')
+        .map(descriptor => descriptor.id)
+    );
     const applicable = deltas.filter(
-      delta => this.seriesStates.get(delta.seriesId)?.complete === true
+      delta =>
+        this.seriesStates.get(delta.seriesId)?.complete === true &&
+        !(delta.type === 'replace' && choropleths.has(delta.seriesId))
     );
     if (applicable.length > 0) {
       const { scales } = this;
@@ -1886,8 +2035,12 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     event.preventDefault();
     const area = this.getPlotArea();
     const point = this.toContainerPoint(event);
-    // Over an axis, the wheel zooms that axis alone, whatever it otherwise does
-    const axisDimension = this.getAxisDimensionAt(point);
+    // Over an axis, the wheel zooms that axis alone, whatever it otherwise
+    // does, unless the axes keep an aspect ratio
+    const axisDimension =
+      this.getAspectRatio() == null
+        ? this.getAxisDimensionAt(point)
+        : undefined;
     if (
       axisDimension == null &&
       this.options.wheel === 'pan' &&
@@ -1953,9 +2106,11 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     const { start, end } = box;
     const width = Math.abs(end.x - start.x);
     const height = Math.abs(end.y - start.y);
-    // A box too thin to zoom along a side spans the whole plot along it
-    const isXOnly = height <= ZOOM_BOX_MIN_PIXELS;
-    const isYOnly = width <= ZOOM_BOX_MIN_PIXELS;
+    // A box too thin to zoom along a side spans the whole plot along it,
+    // unless the axes keep an aspect ratio, which zooms both to fit it
+    const isAspect = this.getAspectRatio() != null;
+    const isXOnly = !isAspect && height <= ZOOM_BOX_MIN_PIXELS;
+    const isYOnly = !isAspect && width <= ZOOM_BOX_MIN_PIXELS;
     return {
       left: isYOnly && !isXOnly ? area.left : Math.min(start.x, end.x),
       top: isXOnly && !isYOnly ? area.top : Math.min(start.y, end.y),

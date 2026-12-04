@@ -14,7 +14,10 @@
     "@deephaven/log": "^1.32.0",
     "gigaplot": "*",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "topojson-client": "^3.1.0",
+    "us-atlas": "^3.0.1",
+    "world-atlas": "^2.0.2"
   },
   "scripts": {
     "start": "vite",
@@ -25,5 +28,8 @@
     "type": "git",
     "url": "git+https://github.com/mofojed/gigaplot.git",
     "directory": "packages/gigaplot-demo"
+  },
+  "devDependencies": {
+    "@types/topojson-client": "^3.1.5"
   }
 }

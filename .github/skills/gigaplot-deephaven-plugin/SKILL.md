@@ -61,7 +61,7 @@ a cold page. Any fix in this area must hold for every order.
 - Instant columns are plotted as nanoseconds since a per axis origin. The
   server subtracts the origin as a `long` before converting to `double`. Keep
   that order, or values lose nanosecond precision.
-- `line`, `scatter`, `area`, `ohlc`, `candlestick`, and `gantt` in `gigaplot.py` return a
+- `line`, `scatter`, `area`, `ohlc`, `candlestick`, `gantt`, and `choropleth` in `gigaplot.py` return a
   `Plot` of one `_Layer`, and `layer` merges `Plot`s into one. `Plot` is a
   `FunctionElement` that resolves its axes when it is made, in
   `_resolve_plot`, so mistakes raise at the call, and renders `_layered`,
@@ -89,6 +89,20 @@ a cold page. Any fix in this area must hold for every order.
   rows outside it are labelled "Row N". `visible_rows` and `visible_span`
   reach the plot as the shape's `initialViewport`, built once the bounds are
   known, since an Instant axis has no origin before then.
+- `choropleth` is a `_Layer` like the 2D plots, so it layers, but it is never
+  downsampled on the server: `_use_layer` sends the whole table, no `bounds`,
+  and no `on_viewport_change`, and `LayeredGigaplotView` makes a
+  `ChoroplethTableSource` for it instead of a `TableDataSource`. That source
+  subscribes to the `locations` and value (`y[0]`) columns, matches rows to
+  features by id, and recolors with `setValues`; the library's
+  `choroplethDownsampler` simplifies the outlines in the browser. A GeoJSON
+  dict is sent as JSON text in a one row `GeoJSON` table (`_geojson_table`,
+  matching `GEOJSON_COLUMN`), memoized on the text, so the multi megabyte
+  document is not sent again when another layer's viewport re-renders the
+  plot; a string that is not JSON is a URL the browser fetches. The layer's
+  `geojson` table is left out of `LayeredGigaplotView`'s structure key.
+  Projections are a y scale: `MercatorScale` in `scales.py`, whose position
+  formula must match `createMercatorScale`.
 - `scatter3d` and `line3d` render no component: `_plot_3d` returns the
   element directly with the whole table, no `bounds`, and no
   `on_viewport_change`, since 3D data is never downsampled. They send `z`

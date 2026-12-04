@@ -8,12 +8,14 @@ import {
   Plot,
   type LayeredAxisOptions,
   type PlotAxisSide,
+  type PlotColorScale,
   type PlotFill,
   type PlotLegendPosition,
   type PlotScaleSpec,
   type PlotSeriesType,
   type PlotWheelBehavior,
 } from "gigaplot";
+import ChoroplethTableSource from "./ChoroplethTableSource";
 import DownsamplingIndicator from "./DownsamplingIndicator";
 import TableDataSource, {
   type InstantFormatterFactory,
@@ -78,6 +80,22 @@ export interface GigaplotLayerProps {
   xScale?: PlotScaleSpec | null;
   /** The scale of the layer's y axis. */
   yScale?: PlotScaleSpec | null;
+  /** The column of a `choropleth` plot's region ids. Its values are in `y`. */
+  locations?: string | null;
+  /** A one row table of a `choropleth` plot's GeoJSON, as a string. */
+  geojson?: DhType.WidgetExportedObject | null;
+  /** Where to fetch a `choropleth` plot's GeoJSON, in place of `geojson`. */
+  geojsonUrl?: string | null;
+  /** Where each feature's id is: `id`, or a property, as `properties.NAME`. */
+  featureIdKey?: string | null;
+  /** The property naming each region in tooltips. */
+  nameKey?: string | null;
+  /** Joins regions across the antimeridian, for longitude and latitude. */
+  unwrapLongitude?: boolean | null;
+  /** Colors of a `choropleth` plot's values, from lowest to highest. */
+  colorScale?: PlotColorScale | null;
+  /** The values the ends of the color scale stand for, as `[min, max]`. */
+  rangeColor?: [number, number] | null;
 }
 
 /** Settings of an axis, by id in `axes`. */
@@ -106,7 +124,13 @@ export interface LayeredGigaplotViewProps {
 /** What a layer's source is made from, which recreates it when it changes. */
 type LayerStructure = Omit<
   GigaplotLayerProps,
-  "table" | "viewport" | "bounds" | "onViewportChange" | "rows" | "groups"
+  | "table"
+  | "viewport"
+  | "bounds"
+  | "onViewportChange"
+  | "rows"
+  | "groups"
+  | "geojson"
 > & { isDownsampled: boolean };
 
 function getLayerStructure({
@@ -116,6 +140,7 @@ function getLayerStructure({
   onViewportChange,
   rows,
   groups,
+  geojson,
   ...rest
 }: GigaplotLayerProps): LayerStructure {
   return { ...rest, isDownsampled: onViewportChange != null };
@@ -132,16 +157,21 @@ function LayerTables({
   bounds,
   rows,
   groups,
+  geojson,
   onError,
 }: {
-  source: TableDataSource;
+  source: TableDataSource | ChoroplethTableSource;
   table?: DhType.WidgetExportedObject;
   viewport?: DownsampleParams;
   bounds?: DhType.WidgetExportedObject;
   rows?: DhType.WidgetExportedObject | null;
   groups?: DhType.WidgetExportedObject | null;
+  geojson?: DhType.WidgetExportedObject | null;
   onError: (error: unknown) => void;
 }): null {
+  const tableSource = source instanceof TableDataSource ? source : undefined;
+  const choroplethSource =
+    source instanceof ChoroplethTableSource ? source : undefined;
   // The viewport arrives in the same document update as its table
   const viewportKey = viewport == null ? "" : JSON.stringify(viewport);
   const setTable = useMemo(
@@ -155,21 +185,26 @@ function LayerTables({
     [source, viewportKey],
   );
   const setBoundsTable = useMemo(
-    () => source.setBoundsTable.bind(source),
-    [source],
+    () => tableSource?.setBoundsTable.bind(tableSource),
+    [tableSource],
   );
   const setRowsTable = useMemo(
-    () => source.setRowsTable.bind(source),
-    [source],
+    () => tableSource?.setRowsTable.bind(tableSource),
+    [tableSource],
   );
   const setGroupsTable = useMemo(
-    () => source.setGroupsTable.bind(source),
-    [source],
+    () => tableSource?.setGroupsTable.bind(tableSource),
+    [tableSource],
+  );
+  const setGeoJSONTable = useMemo(
+    () => choroplethSource?.setGeoJSONTable.bind(choroplethSource),
+    [choroplethSource],
   );
   useFetchedTable(table, setTable, onError);
   useFetchedTable(bounds, setBoundsTable, onError);
   useFetchedTable(rows ?? undefined, setRowsTable, onError);
   useFetchedTable(groups ?? undefined, setGroupsTable, onError);
+  useFetchedTable(geojson ?? undefined, setGeoJSONTable, onError);
   return null;
 }
 
@@ -225,30 +260,45 @@ export function LayeredGigaplotView({
         { isDownsampled, xAxis, yAxis, stacked, xScale, yScale, ...layer },
         index,
       ) =>
-        new TableDataSource(dh, {
-          ...layer,
-          stacked: stacked ?? false,
-          xScale,
-          yScale,
-          xInstants: getInstants(`x:${xAxis ?? "x"}`),
-          yInstants: getInstants(`y:${yAxis ?? "y"}`),
-          onViewportChange: isDownsampled
-            ? (params) => onViewportChangesRef.current[index]?.(params)
-            : undefined,
-          onDownsamplingChange: (isDownsampling) =>
-            setDownsampling((previous) => {
-              if (previous.has(index) === isDownsampling) {
-                return previous;
-              }
-              const next = new Set(previous);
-              if (isDownsampling) {
-                next.add(index);
-              } else {
-                next.delete(index);
-              }
-              return next;
+        layer.type === "choropleth"
+          ? new ChoroplethTableSource(dh, {
+              locations: layer.locations ?? layer.x,
+              color: layer.y?.[0] ?? "",
+              featureIdKey: layer.featureIdKey,
+              nameKey: layer.nameKey,
+              geojsonUrl: layer.geojsonUrl,
+              unwrapLongitude: layer.unwrapLongitude,
+              colorScale: layer.colorScale,
+              rangeColor: layer.rangeColor,
+              borderColor: layer.color?.[0],
+              borderWidth: layer.size,
+              xScale,
+              yScale,
+            })
+          : new TableDataSource(dh, {
+              ...layer,
+              stacked: stacked ?? false,
+              xScale,
+              yScale,
+              xInstants: getInstants(`x:${xAxis ?? "x"}`),
+              yInstants: getInstants(`y:${yAxis ?? "y"}`),
+              onViewportChange: isDownsampled
+                ? (params) => onViewportChangesRef.current[index]?.(params)
+                : undefined,
+              onDownsamplingChange: (isDownsampling) =>
+                setDownsampling((previous) => {
+                  if (previous.has(index) === isDownsampling) {
+                    return previous;
+                  }
+                  const next = new Set(previous);
+                  if (isDownsampling) {
+                    next.add(index);
+                  } else {
+                    next.delete(index);
+                  }
+                  return next;
+                }),
             }),
-        }),
     );
     const axisOptions: Record<string, LayeredAxisOptions> = {};
     Object.entries(structure.axes ?? {}).forEach(([id, axis]) => {
@@ -310,6 +360,7 @@ export function LayeredGigaplotView({
           bounds={layer.bounds}
           rows={layer.rows}
           groups={layer.groups}
+          geojson={layer.geojson}
           onError={handleError}
         />
       ))}

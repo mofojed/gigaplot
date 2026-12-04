@@ -1,4 +1,5 @@
 import {
+  isChoroplethSeriesData,
   isGanttSeriesData,
   isOhlcSeriesData,
   type GanttSeriesData,
@@ -15,6 +16,9 @@ import {
   getGanttHalfBarHeight,
 } from '../renderers/ganttBars';
 import { isOhlcBarIncreasing } from '../renderers/ohlcBars';
+import { rgbaToCss } from '../renderers/areaFill';
+import { resolveColorScale, sampleColorScale } from '../renderers/colorScale';
+import { findRegionAt } from '../model/regionGeometry';
 import { getSeriesColor, type PlotTheme } from '../theme/PlotTheme';
 
 /** Which parts of the hover overlay to draw. */
@@ -99,9 +103,24 @@ export interface PlotHoverPoint {
   y: number;
   /**
    * The series' own value, when it is not `y`. A stacked area is drawn at
-   * the running total, so this is that less the total below.
+   * the running total, so this is that less the total below. For a
+   * `choropleth`, the value of the region under the cursor, which picks its
+   * color.
    */
   value?: number;
+  /** The name of a hovered `choropleth` region, if it has one. */
+  label?: string;
+  /**
+   * How many regions a hovered `choropleth` region stands for, when it is a
+   * cell of regions too small to see, merged by downsampling. Its value is
+   * their mean.
+   */
+  count?: number;
+  /**
+   * The index of a hovered `choropleth` region among those drawn, which for
+   * downsampled data is not its index in the source.
+   */
+  region?: number;
   /** Present for `ohlc` and `candlestick` series. */
   open?: number;
   high?: number;
@@ -114,7 +133,7 @@ export interface PlotHoverPoint {
 
 /** True for series that snap to the cursor's x rather than needing a hit. */
 export function isSnappingSeriesType(type: PlotSeriesType): boolean {
-  return type !== 'scatter' && type !== 'gantt';
+  return type !== 'scatter' && type !== 'gantt' && type !== 'choropleth';
 }
 
 /** What the cursor is over. */
@@ -291,8 +310,9 @@ function getPointColor(
 /**
  * Finds what the cursor is over. Line and bar series snap to the cursor's x,
  * so every one is reported wherever the cursor is along it. Scatter series
- * are only reported when the cursor is over one of their points, and gantt
- * series when it is over, or within `hoverDistance` of, one of their bars.
+ * are only reported when the cursor is over one of their points, gantt
+ * series when it is over, or within `hoverDistance` of, one of their bars,
+ * and choropleth series when it is inside one of their regions.
  */
 export function findHover({
   shape,
@@ -345,7 +365,11 @@ export function findHover({
       const at = seriesViewport != null ? locate(seriesViewport) : primary;
       const { xPerPixel, yPerPixel } = at;
       let index: number;
-      if (descriptor.type === 'gantt') {
+      if (descriptor.type === 'choropleth') {
+        index = isChoroplethSeriesData(data)
+          ? findRegionAt(data.geometry, at.x, at.y, data.length)
+          : -1;
+      } else if (descriptor.type === 'gantt') {
         index = isGanttSeriesData(data)
           ? findGanttBar(
               data,
@@ -400,6 +424,22 @@ export function findHover({
           point.open = data.open[index];
           point.high = data.high[index];
           point.low = data.low[index];
+        }
+        if (isChoroplethSeriesData(data) && descriptor.type === 'choropleth') {
+          const value = data.value[index];
+          point.value = value;
+          point.region = index;
+          point.color = rgbaToCss(
+            sampleColorScale(resolveColorScale(descriptor, data, theme), value)
+          );
+          const label = data.geometry.names?.[index];
+          if (label != null) {
+            point.label = label;
+          }
+          const count = data.geometry.counts?.[index] ?? 1;
+          if (count > 1) {
+            point.count = count;
+          }
         }
         if (isGanttSeriesData(data) && descriptor.type === 'gantt') {
           const end = data.xEnd[index];

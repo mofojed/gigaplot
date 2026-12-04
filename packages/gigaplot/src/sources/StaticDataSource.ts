@@ -5,6 +5,7 @@ import {
 } from '../model/PlotDataSource';
 import {
   getSeriesBounds,
+  getValueRange,
   is3DSeriesType,
   isOhlcSeriesType,
   unionBounds,
@@ -23,6 +24,7 @@ import {
   ohlcDownsampler,
   type Downsampler,
 } from '../downsample/Downsampler';
+import { choroplethDownsampler } from '../downsample/choroplethDownsampler';
 import type { PlotScale } from '../scale/PlotScale';
 
 export interface StaticSeriesDefinition {
@@ -32,6 +34,8 @@ export interface StaticSeriesDefinition {
   style?: SeriesStyle;
   /** See {@link SeriesDescriptor.stacked}. Stack the data with {@link stackSeriesData}. */
   stacked?: boolean;
+  /** See {@link SeriesDescriptor.valueFormatter}. */
+  valueFormatter?: AxisValueFormatter;
   data: SeriesData;
 }
 
@@ -50,11 +54,13 @@ export interface StaticDataSourceOptions {
   zAxisLabel?: string;
   zAxisTicks?: AxisTickGenerator;
   zAxisFormatter?: AxisValueFormatter;
+  /** See {@link PlotShape.aspectRatio}, such as 1 for a map. */
+  aspectRatio?: number;
   /**
    * Applied to every 2D series. Defaults to {@link ohlcDownsampler} for
    * `ohlc` and `candlestick` series, {@link ganttDownsampler} for `gantt`
-   * series, and {@link minMaxDownsampler} for the rest. 3D series are never
-   * downsampled.
+   * series, {@link choroplethDownsampler} for `choropleth` series, and
+   * {@link minMaxDownsampler} for the rest. 3D series are never downsampled.
    */
   downsampler?: Downsampler;
 }
@@ -65,6 +71,9 @@ export function getDefaultDownsampler(
 ): Downsampler {
   if (type != null && isOhlcSeriesType(type)) {
     return ohlcDownsampler;
+  }
+  if (type === 'choropleth') {
+    return choroplethDownsampler;
   }
   return type === 'gantt' ? ganttDownsampler : minMaxDownsampler;
 }
@@ -94,9 +103,11 @@ export class StaticDataSource extends AbstractPlotDataSource {
     for (let i = 0; i < series.length; i += 1) {
       const { data, ...descriptor } = series[i];
       this.seriesData.set(descriptor.id, data);
+      const valueRange = getValueRange(data.value, data.length);
       this.descriptors.push({
         ...descriptor,
         bounds: getSeriesBounds(data, descriptor.type),
+        ...(valueRange != null ? { valueRange } : {}),
       });
     }
   }
@@ -125,6 +136,7 @@ export class StaticDataSource extends AbstractPlotDataSource {
       zAxisLabel: this.options.zAxisLabel,
       zAxisTicks: this.options.zAxisTicks,
       zAxisFormatter: this.options.zAxisFormatter,
+      aspectRatio: this.options.aspectRatio,
     };
   }
 
@@ -148,7 +160,15 @@ export class StaticDataSource extends AbstractPlotDataSource {
     }
     const downsampler = this.downsampler ?? getDefaultDownsampler(type);
     const downsampled = downsampler(data, request);
-    return { data: downsampled, complete: downsampled.length === data.length };
+    return {
+      data: downsampled,
+      // A choropleth's regions can be swapped one for one, so only the
+      // series itself is complete
+      complete:
+        type === 'choropleth'
+          ? downsampled === data
+          : downsampled.length === data.length,
+    };
   }
 }
 

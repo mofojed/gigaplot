@@ -5,6 +5,7 @@ import {
 import {
   createExponentialScale,
   createLogScale,
+  createMercatorScale,
   createPowerScale,
 } from './continuousScales';
 import { linearScale, type PlotScale } from './PlotScale';
@@ -19,6 +20,7 @@ export type PlotScaleSpec =
   | { type: 'log'; base?: number }
   | { type: 'exp'; base?: number }
   | { type: 'pow'; exponent: number }
+  | { type: 'mercator' }
   | {
       type: 'breaks';
       breaks: readonly { start: number; end: number }[];
@@ -60,6 +62,8 @@ export function createPlotScale(
       return createExponentialScale(spec.base);
     case 'pow':
       return createPowerScale(spec.exponent);
+    case 'mercator':
+      return createMercatorScale();
     case 'breaks': {
       const toValue = (value: number): number =>
         spec.isTime === true ? (value - originMs) / msPerUnit : value;

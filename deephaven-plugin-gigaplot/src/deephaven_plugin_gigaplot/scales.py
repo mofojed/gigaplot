@@ -25,6 +25,7 @@ __all__ = [
     "CalendarScale",
     "ExponentialScale",
     "LogScale",
+    "MercatorScale",
     "PowerScale",
     "Scale",
     "ScaleLike",
@@ -32,6 +33,7 @@ __all__ = [
     "calendar_scale",
     "exp_scale",
     "log_scale",
+    "mercator_scale",
     "pow_scale",
 ]
 
@@ -64,7 +66,7 @@ class Scale:
     """
     How the values on an axis map to positions along it. Create one with
     :func:`log_scale`, :func:`exp_scale`, :func:`pow_scale`,
-    :func:`breaks_scale`, or :func:`calendar_scale`.
+    :func:`mercator_scale`, :func:`breaks_scale`, or :func:`calendar_scale`.
     """
 
     supports_instants = False
@@ -145,6 +147,26 @@ class PowerScale(Scale):
 
     def position(self, value: str, column: str, is_instant: bool, origin: int) -> str:
         return f"(Math.signum({value}) * Math.pow(Math.abs({value}), {_float_literal(self.exponent)}))"
+
+
+MERCATOR_MAX_LATITUDE = 85.0511287798066
+"""Latitudes past this many degrees are clamped to it, as web maps do."""
+
+
+class MercatorScale(Scale):
+    """Latitude on a Mercator map. See :func:`mercator_scale`."""
+
+    def spec(self) -> dict[str, Any]:
+        return {"type": "mercator"}
+
+    def position(self, value: str, column: str, is_instant: bool, origin: int) -> str:
+        limit = _float_literal(MERCATOR_MAX_LATITUDE)
+        clamped = f"Math.min(Math.max({value}, -{limit}), {limit})"
+        return (
+            f"(Math.log(Math.tan({_float_literal(math.pi / 4)}"
+            f" + {clamped} * {_float_literal(math.pi / 360)}))"
+            f" * {_float_literal(180 / math.pi)})"
+        )
 
 
 TimeLike = Union[str, datetime, date, int, float, Any]
@@ -300,6 +322,20 @@ def pow_scale(exponent: float) -> PowerScale:
         The scale, to pass as ``x_scale`` or ``y_scale``.
     """
     return PowerScale(exponent)
+
+
+def mercator_scale() -> MercatorScale:
+    """
+    A Mercator axis for latitude in degrees, the y axis of a map whose x is
+    longitude in degrees, as web maps are drawn. It keeps the shapes of
+    countries, though not their areas, and stretches toward the poles.
+    Latitudes past 85.05 degrees are clamped there, where the map ends.
+    :func:`choropleth` uses it by default.
+
+    Returns:
+        The scale, to pass as ``y_scale``.
+    """
+    return MercatorScale()
 
 
 def breaks_scale(breaks: Sequence[tuple[Any, Any]]) -> BreaksScale:

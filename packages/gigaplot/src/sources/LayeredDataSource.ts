@@ -305,6 +305,9 @@ export class LayeredDataSource extends AbstractPlotDataSource {
       xAxisSide: xSide === 'top' || xSide === 'bottom' ? xSide : defaultXSide,
       yAxisSide: ySide === 'left' || ySide === 'right' ? ySide : defaultYSide,
       ...(axes.length > 0 ? { axes } : {}),
+      // Maps keep their shapes whatever is layered over them
+      aspectRatio: shapes.find(shape => shape?.aspectRatio != null)
+        ?.aspectRatio,
       // Only a layer on the primary axes starts in their units
       initialViewport: shapes.find(
         (shape, index) =>

@@ -1,9 +1,11 @@
 import {
+  choroplethSeriesData,
   ganttSeriesDataFromArrays,
   ohlcSeriesDataFromArrays,
   seriesDataFromArrays,
   type PlotShape,
 } from '../model/PlotTypes';
+import { createRegionGeometry } from '../model/regionGeometry';
 import { defaultPlotTheme } from '../theme/PlotTheme';
 import { spreadLabels } from './HoverPainter';
 import {
@@ -363,5 +365,85 @@ describe('gantt', () => {
   it('reports a bar within the hover distance, but not one further', () => {
     expect(hitGantt({ x: 22, y: 45 })?.points[0]).toMatchObject({ y: 5 });
     expect(hitGantt({ x: 22, y: 41 })).toBeUndefined();
+  });
+});
+
+describe('choropleth', () => {
+  const geometry = {
+    ...createRegionGeometry(
+      [
+        [
+          [
+            [
+              [0, 0],
+              [50, 0],
+              [50, 50],
+              [0, 50],
+            ],
+          ],
+        ],
+        [
+          [
+            [
+              [50, 0],
+              [100, 0],
+              [100, 50],
+              [50, 50],
+            ],
+          ],
+        ],
+      ],
+      ['West', undefined]
+    ),
+    counts: Uint32Array.from([1, 12]),
+  };
+  const data = choroplethSeriesData(geometry, [10, 20]);
+  const shape: PlotShape = {
+    series: [
+      {
+        id: 'c',
+        name: 'Rate',
+        type: 'choropleth',
+        style: { colorScale: ['#000000', '#ffffff'] },
+      },
+    ],
+  };
+  const hover = (x: number, y: number) =>
+    findHover({
+      shape,
+      viewport: VIEWPORT,
+      area: AREA,
+      cursor: { x, y },
+      theme: defaultPlotTheme,
+      getSeriesData: () => data,
+    });
+
+  it('reports the region under the cursor, colored by its value', () => {
+    // y is flipped, so the bottom half of the screen is y below 50
+    const point = hover(25, 75)?.points[0];
+
+    expect(point).toMatchObject({
+      seriesId: 'c',
+      region: 0,
+      label: 'West',
+      value: 10,
+      x: 25,
+      y: 25,
+      color: 'rgba(0, 0, 0, 1)',
+    });
+    expect(point?.count).toBeUndefined();
+  });
+
+  it('reports how many regions a merged cell stands for', () => {
+    expect(hover(75, 75)?.points[0]).toMatchObject({
+      region: 1,
+      value: 20,
+      count: 12,
+      color: 'rgba(255, 255, 255, 1)',
+    });
+  });
+
+  it('reports nothing off its regions, rather than snapping to one', () => {
+    expect(hover(25, 25)).toBeUndefined();
   });
 });

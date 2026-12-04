@@ -31,9 +31,14 @@ With no configuration, a plot matches the charts from `@deephaven/components`.
 | `tooltipBackgroundColor` | `--dh-color-tooltip-bg`           |
 | `tooltipTextColor`       | `--dh-color-tooltip-fg`           |
 | `tooltipBorderColor`     | `--dh-color-chart-axis-line`      |
+| `regionBorderColor`      | `--dh-color-chart-plot-bg`        |
+| `regionMissingColor`     | `--dh-color-chart-grid`           |
 
 Deephaven has no chart specific tooltip colors, so tooltips use the same ones
-as every other Deephaven tooltip.
+as every other Deephaven tooltip. Nor has it choropleth colors: regions are
+outlined in the plot's background, so they look cut apart, and regions with no
+value are filled like the grid. It has no continuous color scale either, so
+`colorScale` is Plasma, the default of plotly express and so of `dx`.
 
 `--dh-color-chart-colorway` is a whitespace separated list of colors, as in
 `@deephaven/components`. Any CSS color works, including `color-mix()`.
@@ -107,6 +112,12 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 | `areaFillOpacity`     | `0.5`                      | `area` series without an explicit `fill`, which use their line color |
 | `ganttBarHeight`      | `0.8`                      | Height of `gantt` bars without a `barHeight`, as a fraction of their row |
 | `ganttMinBarWidth`    | `1`                        | Narrowest a `gantt` bar is drawn, in pixels    |
+| `colorScale`          | Plasma                     | Colors of `choropleth` values without a `colorScale`, from lowest to highest |
+| `regionBorderColor`   | `#322f33`                  | Outlines of `choropleth` regions without a `color` |
+| `regionBorderWidth`   | `0.5`                      | Width of `choropleth` outlines without a `lineWidth`; zero draws none |
+| `regionBorderMinSize` | `5`                        | Regions are outlined only while they average at least this many pixels across |
+| `regionMissingColor`  | `#403e41`                  | `choropleth` regions with no value             |
+| `colorBarWidth`       | `12`                       | Thickness of the color bar beside a plot of a `choropleth` |
 | `tooltipBackgroundColor` | `#403e41`               | Tooltip box and hovered x axis label           |
 | `tooltipTextColor`    | `#f0f0ee`                  | Tooltip box and hovered x axis label text      |
 | `tooltipBorderColor`  | `#5b5a5c`                  | Tooltip box and hovered x axis label border    |
@@ -115,7 +126,7 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 | `zoomBoxBorderColor`  | `#f0f0ee`                  | Outline of the box drawn by a shift drag to zoom |
 | `zoomBoxFillColor`    | `rgba(240, 240, 238, 0.1)` | Fill of the box drawn by a shift drag to zoom  |
 | `hoverMarkerSize`     | `8`                        | Markers on hovered points                      |
-| `hoverGuideWidth`     | `1`                        | Guide lines from hovered points to the axes, and the outline of a hovered gantt bar |
+| `hoverGuideWidth`     | `1`                        | Guide lines from hovered points to the axes, and the outline of a hovered gantt bar or region |
 | `hoverGuideDash`      | `[3, 3]`                   | Dash pattern of the hover guide lines          |
 | `hoverDistance`       | `6`                        | How far past a scatter point's or gantt bar's edge, or a line's end, still hovers it |
 | `margin`              | `16 / 16 / 32 / 56`        | Space around the data area (top/right/bottom/left) for tick labels |

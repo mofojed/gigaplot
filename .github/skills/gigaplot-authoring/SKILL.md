@@ -152,6 +152,36 @@ shared edge filled twice or not at all, seen as thin vertical streaks.
 
 Changing it means changing `UNIFORM_FLOAT_COUNT` and `writeUniforms` together.
 
+`choropleth` regions are the exception to all of the above. Their fill
+pipeline reads a real vertex buffer (f32 x and y, u32 region) and index buffer
+as a `triangle-list`, with its own bind group layout: the shared uniforms at
+0, a storage buffer of a value per region at 1, and a color scale uniform at 2,
+visible to both stages. Their outlines are a storage buffer of `vec4<f32>`
+edges drawn with the line shader's `segmentVertex`, with box filter coverage
+rather than feathering, since outlines are thinner than a pixel. NaN values
+are uploaded as `REGION_MISSING_VALUE`, and rows past the data as
+`REGION_HIDDEN_VALUE`, for the same NaN reason as gantt bars.
+
+### Choropleths and region geometry
+
+- `RegionGeometry` is immutable and shared by reference. Triangles
+  (`getRegionTriangles`), bounds, label points, the hit test index, plot unit
+  mappings (`toPlotRegionGeometry`), and the downsampler's levels are all
+  cached in `WeakMap`s keyed by its identity. Never mutate one; make a new one.
+  This is what lets a ticking map upload only values.
+- A ticking choropleth sends `update` deltas of `value`. Rows are regions, so
+  `append` and `trimStart` make no sense for one. `PlotView` never applies a
+  choropleth `replace` directly, since new regions may need downsampling; it
+  asks the source again.
+- `choroplethDownsampler` must return the input itself to mean complete;
+  `StaticDataSource` checks identity, not length, for choropleths, since
+  merged cells can make the counts match by chance.
+- Region outlines are drawn in the `fill` layer, under every other series,
+  and always sharp: renderers ignore `setSeriesResolution` for them.
+- GeoJSON in longitude and latitude often crosses the antimeridian (Natural
+  Earth's Russia, Fiji, Antarctica). Use `unwrapLongitude`, or the map gets
+  stripes the width of the world.
+
 3D shaders live in `renderers/webgpu/shaders3d.ts` with their own 112 byte
 struct (a data to clip `mat4x4`, color, resolution, size, reference depth, and
 fade), and points stored as `vec4` with `w` 0 for a gap, since WGSL does not
@@ -194,6 +224,15 @@ misaligns append offsets and corrupts the plot. When unsure, return `false`.
 See `packages/gigaplot/docs/data-sources.md` for the full contract.
 
 ## Testing
+
+- The demo closes a source when it remounts a plot, under React StrictMode
+  and on every renderer switch, and then plots the same source again. A
+  demo source must keep working after `close()`, including loads that finish
+  after it.
+- Measure demo performance with a CDP profile before optimizing gigaplot: the
+  demo's own data generators can dominate. Software WebGPU (SwiftShader) is
+  far slower to draw than a real GPU, so judge frame rates by long tasks, not
+  frames.
 
 - **Unit** (`npx jest`)
   — jsdom has no WebGPU, so cover the WebGPU renderer's logic through the

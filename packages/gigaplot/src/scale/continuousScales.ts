@@ -173,3 +173,36 @@ export function createPowerScale(exponent: number): PlotScale {
     ticks: thinnedTicks(toPlot),
   };
 }
+
+/** Latitudes beyond this many degrees are clamped to it, as web maps do. */
+export const MERCATOR_MAX_LATITUDE = 85.0511287798066;
+
+const RADIANS_PER_DEGREE = Math.PI / 180;
+
+/**
+ * A Mercator scale for latitude in degrees, the y axis of a map whose x is
+ * longitude in degrees, as web maps are drawn. Positions are in degrees at
+ * the equator, so with an `aspectRatio` of 1 the map keeps its shapes, though
+ * not its areas, and grows toward the poles. Latitudes past
+ * {@link MERCATOR_MAX_LATITUDE} are clamped to it, where the map ends.
+ */
+export function createMercatorScale(): PlotScale {
+  const toPlot = (latitude: number): number => {
+    const clamped = Math.min(
+      MERCATOR_MAX_LATITUDE,
+      Math.max(-MERCATOR_MAX_LATITUDE, latitude)
+    );
+    return (
+      Math.log(Math.tan(Math.PI / 4 + (clamped * RADIANS_PER_DEGREE) / 2)) /
+      RADIANS_PER_DEGREE
+    );
+  };
+  return {
+    type: 'mercator',
+    toPlot,
+    fromPlot: position =>
+      (2 * Math.atan(Math.exp(position * RADIANS_PER_DEGREE)) - Math.PI / 2) /
+      RADIANS_PER_DEGREE,
+    ticks: thinnedTicks(toPlot),
+  };
+}

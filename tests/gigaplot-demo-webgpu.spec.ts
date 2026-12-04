@@ -65,6 +65,9 @@ const WEBGPU_EXAMPLES = [
   "gantt",
   "gantt-schedule",
   "gantt-cluster",
+  "choropleth-counties",
+  "choropleth-world",
+  "choropleth-hex",
   "downsample",
   "streaming",
   "scatter-3d",
@@ -195,6 +198,48 @@ test("draws, zooms, and ticks gantt bars without WebGPU errors", async ({
     (box?.y ?? 0) + (box?.height ?? 0) / 2,
   );
   await page.mouse.wheel(0, -1200);
+  await expectReady(page);
+  expect((await canvas.screenshot()).equals(ticked)).toBe(false);
+  await expectDrawn(page);
+  expect(errors).toEqual([]);
+});
+
+test("draws, zooms, and ticks choropleths without WebGPU errors", async ({
+  page,
+}) => {
+  // Regions have pipelines, vertex buffers, and a value buffer of their own,
+  // so a mistake in any would only be logged
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("WebGPU")) {
+      errors.push(message.text());
+    }
+  });
+  await page.getByTestId("renderer-select").selectOption("webgpu");
+  await page.getByTestId("example-choropleth-hex").click();
+  await expectReady(page);
+  await expect(page.getByTestId("active-renderer")).toHaveText("webgpu");
+  await expectDrawn(page);
+
+  // Compared once stopped, as for gantt bars
+  const canvas = page.locator(DATA_CANVAS);
+  const before = await canvas.screenshot();
+  await page.getByTestId("toggle-streaming").click();
+  await page.waitForTimeout(500);
+  await page.getByTestId("toggle-streaming").click();
+  await expectReady(page);
+  await expect
+    .poll(async () => (await canvas.screenshot()).equals(before))
+    .toBe(false);
+
+  // Zoomed in far enough, merged cells give way to the hexagons themselves
+  const ticked = await canvas.screenshot();
+  const box = await canvas.boundingBox();
+  await page.mouse.move(
+    (box?.x ?? 0) + (box?.width ?? 0) / 2,
+    (box?.y ?? 0) + (box?.height ?? 0) / 2,
+  );
+  await page.mouse.wheel(0, -3000);
   await expectReady(page);
   expect((await canvas.screenshot()).equals(ticked)).toBe(false);
   await expectDrawn(page);

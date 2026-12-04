@@ -31,6 +31,11 @@ import {
   createConstructionSchedule,
 } from "./constructionSchedule";
 import { createProjectPlanSource } from "./projectPlan";
+import {
+  createCountiesSource,
+  createHexFieldSource,
+  createWorldSource,
+} from "./maps";
 import { GREAT_SCOTT_EXAMPLE } from "./greatScott";
 import { spiralArm } from "./samplers";
 import { generateCluster3D, generateHelix, generateLorenz } from "./samplers3d";
@@ -921,6 +926,36 @@ export const examples: PlotExample[] = [
       "resolve. Start the stream to run the clock forward: running jobs grow " +
       "in place and finished ones are appended.",
     createSource: () => createClusterJobsSource(),
+  },
+  {
+    id: "choropleth-counties",
+    name: "Choropleth (US counties)",
+    description:
+      "Every US county colored by a made up jobless rate, under the outlines " +
+      "of the states. Start the stream to tick every county ten times a " +
+      "second: the outlines stay on the GPU and only the values are " +
+      "uploaded. Hover a county for its rate and its state's.",
+    createSource: () => createCountiesSource(),
+  },
+  {
+    id: "choropleth-world",
+    name: "Choropleth (world)",
+    description:
+      "Natural Earth's countries at their most detailed, half a million " +
+      "vertices, on a Mercator axis. Zoomed out, outlines are simplified to " +
+      "the pixel, without opening cracks between neighbours; zoom into a " +
+      "coastline to watch its detail resolve.",
+    createSource: () => createWorldSource(),
+  },
+  {
+    id: "choropleth-hex",
+    name: "Choropleth (1M hexagons)",
+    description:
+      "A million hexagons over a field of waves and drifting storms. Zoomed " +
+      "out, hexagons too small to see merge into averaged cells of about a " +
+      "pixel; zoom in to see them resolve. Start the stream to recompute " +
+      "every value ten times a second.",
+    createSource: () => createHexFieldSource(),
   },
   {
     id: "twin-axes",

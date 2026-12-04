@@ -31,6 +31,13 @@ import {
   isOhlcBarIncreasing,
 } from '../ohlcBars';
 import { GANTT_MIN_BAR_HEIGHT, getGanttHalfBarHeight } from '../ganttBars';
+import {
+  resolveColorScale,
+  sampleColorScale,
+  type ResolvedColorScale,
+} from '../colorScale';
+import { getRegionBounds } from '../../model/regionGeometry';
+import { isRegionOutlineVisible } from '../regionTriangles';
 import { getStalePixelGrid } from '../pixelGrid';
 
 /** Points filled per path when drawing scatter series. */
@@ -73,7 +80,15 @@ interface RetainedSeries {
 }
 
 const CAPABILITIES: PlotRendererCapabilities = {
-  seriesTypes: ['scatter', 'line', 'area', 'ohlc', 'candlestick', 'gantt'],
+  seriesTypes: [
+    'scatter',
+    'line',
+    'area',
+    'ohlc',
+    'candlestick',
+    'gantt',
+    'choropleth',
+  ],
   incrementalUpdates: false,
 };
 
@@ -548,6 +563,108 @@ export class CanvasRenderer implements PlotRenderer {
     }
   }
 
+  /**
+   * Fills a choropleth's regions by their values, then outlines them.
+   * Regions are grouped by color, so each color is one path, filled even-odd
+   * so holes stay open. Regions off the canvas are skipped.
+   */
+  private static drawRegions(
+    context: Context2d,
+    data: SeriesData,
+    project: Projection,
+    scale: ResolvedColorScale,
+    border: { color: string; width: number },
+    clipWidth: number,
+    clipHeight: number
+  ): void {
+    const { geometry, value } = data;
+    if (geometry == null) {
+      return;
+    }
+    const { coordinates, ringStarts, polygonStarts, regionStarts, merged } =
+      geometry;
+    const count = Math.min(data.length, regionStarts.length - 1);
+    const regionBounds = getRegionBounds(geometry);
+    const visible: number[] = [];
+    const byColor = new Map<number, number[]>();
+    for (let r = 0; r < count; r += 1) {
+      const [left, top] = project(regionBounds[r * 4], regionBounds[r * 4 + 3]);
+      const [right, bottom] = project(
+        regionBounds[r * 4 + 2],
+        regionBounds[r * 4 + 1]
+      );
+      if (
+        Math.max(left, right) >= 0 &&
+        Math.min(left, right) <= clipWidth &&
+        Math.max(top, bottom) >= 0 &&
+        Math.min(top, bottom) <= clipHeight
+      ) {
+        visible.push(r);
+        const color = sampleColorScale(scale, value?.[r] ?? Number.NaN);
+        const key =
+          Math.round(color[0] * 255) * 16777216 +
+          Math.round(color[1] * 255) * 65536 +
+          Math.round(color[2] * 255) * 256 +
+          Math.round(color[3] * 255);
+        let regions = byColor.get(key);
+        if (regions == null) {
+          regions = [];
+          byColor.set(key, regions);
+        }
+        regions.push(r);
+      }
+    }
+    const traceRegion = (r: number): void => {
+      for (
+        let ring = polygonStarts[regionStarts[r]];
+        ring < polygonStarts[regionStarts[r + 1]];
+        ring += 1
+      ) {
+        for (let v = ringStarts[ring]; v < ringStarts[ring + 1]; v += 1) {
+          const [x, y] = project(coordinates[v * 2], coordinates[v * 2 + 1]);
+          if (v === ringStarts[ring]) {
+            context.moveTo(x, y);
+          } else {
+            context.lineTo(x, y);
+          }
+        }
+        context.closePath();
+      }
+    };
+    byColor.forEach((regions, key) => {
+      context.fillStyle = `rgba(${Math.floor(key / 16777216)}, ${
+        Math.floor(key / 65536) % 256
+      }, ${Math.floor(key / 256) % 256}, ${(key % 256) / 255})`;
+      context.beginPath();
+      for (let i = 0; i < regions.length; i += 1) {
+        traceRegion(regions[i]);
+        // Very large paths can silently fail to rasterize on accelerated canvases
+        if (i % SCATTER_PATH_BATCH === SCATTER_PATH_BATCH - 1) {
+          context.fill('evenodd');
+          context.beginPath();
+        }
+      }
+      context.fill('evenodd');
+    });
+    if (border.width > 0) {
+      context.strokeStyle = border.color;
+      context.lineWidth = border.width;
+      context.lineJoin = 'round';
+      context.beginPath();
+      for (let i = 0; i < visible.length; i += 1) {
+        // Cells of merged regions are not outlined
+        if (merged?.[visible[i]] !== 1) {
+          traceRegion(visible[i]);
+        }
+        if (i % SCATTER_PATH_BATCH === SCATTER_PATH_BATCH - 1) {
+          context.stroke();
+          context.beginPath();
+        }
+      }
+      context.stroke();
+    }
+  }
+
   private getScratchContext(width: number, height: number): Context2d | null {
     if (this.scratch == null) {
       this.scratch = document.createElement('canvas');
@@ -567,12 +684,41 @@ export class CanvasRenderer implements PlotRenderer {
     layer: Layer
   ): void {
     const isArea = descriptor.type === 'area';
-    if (layer === 'fill' && !isArea) {
+    const isChoropleth = descriptor.type === 'choropleth';
+    // Maps are drawn under everything else, like area fills
+    if (layer === 'fill' ? !isArea && !isChoropleth : isChoropleth) {
       return;
     }
     const context = this.context as Context2d;
     const { theme, devicePixelRatio } = this;
     const viewport = this.getSeriesViewport(descriptor.id);
+    if (isChoropleth) {
+      // Regions are always drawn sharp, from their outlines
+      context.globalAlpha = opacity;
+      CanvasRenderer.drawRegions(
+        context,
+        data,
+        (x, y) => [this.toScreenX(x, viewport), this.toScreenY(y, viewport)],
+        resolveColorScale(descriptor, data, theme),
+        {
+          color: descriptor.style?.color ?? theme.regionBorderColor,
+          width:
+            data.geometry != null &&
+            isRegionOutlineVisible(
+              data.geometry,
+              viewport,
+              this.width,
+              this.height,
+              theme.regionBorderMinSize
+            )
+              ? (descriptor.style?.lineWidth ?? theme.regionBorderWidth)
+              : 0,
+        },
+        this.width,
+        this.height
+      );
+      return;
+    }
     const fill =
       layer === 'fill'
         ? resolveAreaFill(

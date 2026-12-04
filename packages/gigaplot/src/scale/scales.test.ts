@@ -6,8 +6,10 @@ import {
   wallClockToEpoch,
 } from './businessCalendar';
 import {
+  MERCATOR_MAX_LATITUDE,
   createExponentialScale,
   createLogScale,
+  createMercatorScale,
   createPowerScale,
 } from './continuousScales';
 import {
@@ -279,6 +281,20 @@ describe('continuous scales', () => {
       expect(positions[i] - positions[i - 1]).toBeGreaterThan(1000 / 10);
     }
     expect(Number(ticks[ticks.length - 1].label)).toBe(3);
+  });
+
+  it('places latitudes as a Mercator map does, clamped short of the poles', () => {
+    const scale = createMercatorScale();
+    expect(scale.toPlot(0)).toBeCloseTo(0);
+    // In degrees at the equator, so a square map runs out to 180 either way
+    expect(scale.toPlot(MERCATOR_MAX_LATITUDE)).toBeCloseTo(180);
+    expect(scale.toPlot(90)).toBeCloseTo(180);
+    expect(scale.toPlot(-89)).toBeCloseTo(-180);
+    expect(scale.fromPlot(scale.toPlot(51.5))).toBeCloseTo(51.5);
+    // Spread apart toward the poles
+    expect(scale.toPlot(60) - scale.toPlot(50)).toBeGreaterThan(
+      scale.toPlot(10) - scale.toPlot(0)
+    );
   });
 
   it('rejects scales that cannot be inverted', () => {

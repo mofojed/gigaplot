@@ -5,10 +5,10 @@ data sources that are not tied to Deephaven.
 
 WebGPU is the primary renderer. A Canvas 2D renderer ships as the fallback for
 platforms where WebGPU is unavailable. Scatter, line, area, OHLC,
-candlestick, and gantt series are supported in 2D, and scatter and line series
-in 3D. 2D
-axes can be logarithmic, exponential, or a power, or skip ranges such as the
-nights and weekends of a business calendar.
+candlestick, gantt, and choropleth series are supported in 2D, and scatter and
+line series in 3D. 2D
+axes can be logarithmic, exponential, a power, or Mercator, or skip ranges such
+as the nights and weekends of a business calendar.
 
 ## Install
 
@@ -80,9 +80,53 @@ const source = new StaticDataSource([
 farther data, and `showAxes={false}` hides the box, which together make a star
 field. `Plot3DView` is the framework free equivalent of `PlotView`.
 
+### Choropleth maps
+
+`choropleth` series color regions, such as countries, by a value each, with a
+color bar beside the plot. `regionGeometryFromGeoJSON` reads the outlines, and
+`ChoroplethDataSource` serves them, starts the plot at an aspect ratio of 1 so
+the map keeps its shape, and recolors them in place as values change:
+
+```tsx
+import {
+  ChoroplethDataSource,
+  Plot,
+  createMercatorScale,
+  regionGeometryFromGeoJSON,
+} from "gigaplot";
+
+const { geometry, ids } = regionGeometryFromGeoJSON(countries, {
+  idKey: "properties.ISO_A3",
+  nameKey: "NAME",
+  unwrapLongitude: true,
+});
+const source = new ChoroplethDataSource(
+  [
+    {
+      id: "gdp",
+      name: "GDP",
+      geometry,
+      values: ids.map((id) => gdp[id]),
+      style: { colorScale: ["#0d0887", "#f0f921"] },
+    },
+  ],
+  { yScale: createMercatorScale() },
+);
+
+<Plot source={source} />;
+
+// Uploads only the values
+source.setValues("gdp", ids.map((id) => latestGdp[id]));
+```
+
+Maps too detailed to draw whole are simplified to the zoom, and regions too
+small to see merge into averaged cells of about a pixel. See
+[docs/downsampling.md](docs/downsampling.md).
+
 ### Scales
 
-Give an axis a scale to make it logarithmic, exponential, or a power, or to
+Give an axis a scale to make it logarithmic, exponential, a power, or
+Mercator, or to
 remove ranges from it, such as the nights, weekends, and holidays between
 market sessions, so a line of prices runs straight from each close into the
 next open:

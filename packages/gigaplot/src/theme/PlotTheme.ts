@@ -72,6 +72,25 @@ export interface PlotTheme {
    * milestones of no duration still show.
    */
   ganttMinBarWidth: number;
+  /**
+   * Colors of `choropleth` values from lowest to highest, spaced evenly,
+   * for series without a `colorScale` of their own.
+   */
+  colorScale: string[];
+  /** Outline of each region of a `choropleth` series. */
+  regionBorderColor: string;
+  /** Width in pixels of the outline of each region. Zero draws none. */
+  regionBorderWidth: number;
+  /**
+   * Regions are outlined only while they average at least this many pixels
+   * across. Smaller, their outlines would cover more of them than their
+   * fills, and there can be millions to draw.
+   */
+  regionBorderMinSize: number;
+  /** Fill of `choropleth` regions with no value. */
+  regionMissingColor: string;
+  /** Thickness in pixels of the bar a color scale is shown in beside the plot. */
+  colorBarWidth: number;
   /** Background of the tooltip box and the axis label for the hovered x. */
   tooltipBackgroundColor: string;
   tooltipTextColor: string;
@@ -149,6 +168,24 @@ export const defaultPlotTheme: Readonly<PlotTheme> = Object.freeze({
   ohlcBarWidth: 0.6,
   ganttBarHeight: 0.8,
   ganttMinBarWidth: 1,
+  // Plasma, the default continuous scale of plotly express and so of dx
+  colorScale: Object.freeze([
+    '#0d0887',
+    '#46039f',
+    '#7201a8',
+    '#9c179e',
+    '#bd3786',
+    '#d8576b',
+    '#ed7953',
+    '#fb9f3a',
+    '#fdca26',
+    '#f0f921',
+  ]) as string[],
+  regionBorderColor: '#322f33',
+  regionBorderWidth: 0.5,
+  regionBorderMinSize: 5,
+  regionMissingColor: '#403e41',
+  colorBarWidth: 12,
   tooltipBackgroundColor: '#403e41',
   tooltipTextColor: '#f0f0ee',
   tooltipBorderColor: '#5b5a5c',
@@ -173,6 +210,8 @@ export const defaultPlotTheme: Readonly<PlotTheme> = Object.freeze({
 export const PLOT_THEME_CSS_VARIABLES = Object.freeze({
   backgroundColor: '--dh-color-chart-bg',
   plotBackgroundColor: '--dh-color-chart-plot-bg',
+  // Regions are outlined in the plot's background, so they look cut apart
+  regionBorderColor: '--dh-color-chart-plot-bg',
   gridColor: '--dh-color-chart-grid',
   axisColor: '--dh-color-chart-axis-line',
   // @deephaven/chart colors tick labels with the zero line color
@@ -181,6 +220,7 @@ export const PLOT_THEME_CSS_VARIABLES = Object.freeze({
   // @deephaven/chart colors axis titles with the title color
   axisTitleColor: '--dh-color-chart-title',
   colorway: '--dh-color-chart-colorway',
+  regionMissingColor: '--dh-color-chart-grid',
   ohlcIncreasingColor: '--dh-color-chart-ohlc-increase',
   ohlcDecreasingColor: '--dh-color-chart-ohlc-decrease',
   // Deephaven has no chart specific tooltip colors, so match its other tooltips
@@ -222,7 +262,8 @@ export function splitColorList(value: string): string[] {
 
 /**
  * Merges overrides onto a base theme, left to right. Unset values are ignored,
- * as is an empty colorway, since series need at least one color to cycle.
+ * as is an empty colorway or color scale, since series need at least one
+ * color.
  */
 export function createPlotTheme(
   ...overrides: (PlotThemeOverrides | null | undefined)[]
@@ -235,7 +276,7 @@ export function createPlotTheme(
   for (let i = 0; i < overrides.length; i += 1) {
     const override = overrides[i];
     if (override != null) {
-      const { margin, colorway, ...rest } = override;
+      const { margin, colorway, colorScale, ...rest } = override;
       const keys = Object.keys(rest) as (keyof typeof rest)[];
       for (let k = 0; k < keys.length; k += 1) {
         const value = rest[keys[k]];
@@ -245,6 +286,9 @@ export function createPlotTheme(
       }
       if (colorway != null && colorway.length > 0) {
         theme.colorway = [...colorway];
+      }
+      if (colorScale != null && colorScale.length > 0) {
+        theme.colorScale = [...colorScale];
       }
       if (margin != null) {
         const sides = Object.keys(margin) as (keyof PlotMargin)[];
