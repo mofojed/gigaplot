@@ -165,18 +165,24 @@ panning needs no request and value updates apply directly. A larger one is
 reduced three ways, so what a plot holds grows with its pixels rather than
 its regions:
 
-- **Levels of detail.** Outlines are snapped to a grid at most
-  `CHOROPLETH_GRID_PIXELS` of a pixel, a power of two fraction of the
-  geometry's extent, dropping vertices that land on the one before, and rings
-  left with no area. Neighbouring regions share the vertices of their common
-  border, which snap to the same place, so simplifying opens no cracks between
-  them, as vector map tiles do. Once a level would keep nearly every vertex,
+- **Levels of detail.** Outlines are snapped to a grid of at most
+  `CHOROPLETH_GRID_PIXELS`, a pixel, a power of two fraction of the
+  geometry's extent. Vertices that land on the one before are dropped, as are
+  spikes out and straight back, vertices on a straight line between their
+  neighbours, and islands, holes, and rings a pixel or two across, which line
+  a detailed coast in their hundreds. Zoomed out, that leaves Natural Earth's
+  1:10m Canada 51 of its 410 islands and 4,600 of its 68,000 vertices.
+  Neighbouring regions share the vertices of their common border, which snap
+  to the same place, and each step looks only at a vertex and its neighbours,
+  so both drop the same vertices and no cracks open between them, as vector
+  map tiles do. Once a level would keep nearly every vertex,
   from a sample of edge lengths and region sizes, it and every finer level use
   the original outlines.
-- **Merged cells.** Regions smaller than two to four pixels across, or left
-  with no area, are merged into cells of one to two pixels by where their
-  label point falls,
-  and each cell is drawn as a square of the mean of its regions' values,
+- **Merged cells.** Regions smaller than one and a half to three pixels
+  across, or left with no area, are merged into cells of that size by where
+  their label point falls. Cells are never smaller than the regions in them,
+  or a run of cells that no label point falls in would leave a gap through a
+  tiling of regions. Each cell is drawn as a square of the mean of its regions' values,
   weighted by area. A million hexagons zoomed out draw as a few hundred
   thousand squares, with no holes where small regions were, and hover reports
   the mean and how many regions it stands for. Cells are not outlined.

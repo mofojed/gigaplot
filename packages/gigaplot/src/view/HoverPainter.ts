@@ -7,6 +7,7 @@ import {
   type PlotShape,
   type SeriesData,
 } from '../model/PlotTypes';
+import type { RegionGeometry } from '../model/regionGeometry';
 import { getGanttBarRect } from '../renderers/ganttBars';
 import { formatRegionValue } from '../renderers/colorScale';
 import { formatValue } from '../scale/ticks';
@@ -175,6 +176,20 @@ export function spreadLabels(
  */
 export class HoverPainter {
   private context: CanvasRenderingContext2D | null = null;
+
+  /**
+   * The outline of the region last hovered, on screen, and what it was made
+   * for. The cursor usually moves within one region, and the outline of a
+   * large country can be thousands of vertices.
+   */
+  private regionMarker:
+    | {
+        geometry: RegionGeometry;
+        region: number;
+        placement: string;
+        path: Path2D;
+      }
+    | undefined;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.context = canvas.getContext('2d');
@@ -476,33 +491,57 @@ export class HoverPainter {
     ) {
       return;
     }
-    const { coordinates, ringStarts, polygonStarts, regionStarts } = geometry;
+    const viewport = HoverPainter.getViewport(input, point);
+    const placement = [
+      viewport.xMin,
+      viewport.xMax,
+      viewport.yMin,
+      viewport.yMax,
+      area.left,
+      area.top,
+      area.width,
+      area.height,
+    ].join();
+    let marker = this.regionMarker;
+    if (
+      marker?.geometry !== geometry ||
+      marker.region !== region ||
+      marker.placement !== placement
+    ) {
+      const { coordinates, ringStarts, polygonStarts, regionStarts } = geometry;
+      const path = new Path2D();
+      for (
+        let ring = polygonStarts[regionStarts[region]];
+        ring < polygonStarts[regionStarts[region + 1]];
+        ring += 1
+      ) {
+        for (let v = ringStarts[ring]; v < ringStarts[ring + 1]; v += 1) {
+          const x = HoverPainter.toScreenX(input, point, coordinates[v * 2]);
+          const y = HoverPainter.toScreenY(
+            input,
+            point,
+            coordinates[v * 2 + 1]
+          );
+          if (v === ringStarts[ring]) {
+            path.moveTo(x, y);
+          } else {
+            path.lineTo(x, y);
+          }
+        }
+        path.closePath();
+      }
+      marker = { geometry, region, placement, path };
+      this.regionMarker = marker;
+    }
     context.save();
     context.beginPath();
     context.rect(area.left, area.top, area.width, area.height);
     context.clip();
-    context.beginPath();
-    for (
-      let ring = polygonStarts[regionStarts[region]];
-      ring < polygonStarts[regionStarts[region + 1]];
-      ring += 1
-    ) {
-      for (let v = ringStarts[ring]; v < ringStarts[ring + 1]; v += 1) {
-        const x = HoverPainter.toScreenX(input, point, coordinates[v * 2]);
-        const y = HoverPainter.toScreenY(input, point, coordinates[v * 2 + 1]);
-        if (v === ringStarts[ring]) {
-          context.moveTo(x, y);
-        } else {
-          context.lineTo(x, y);
-        }
-      }
-      context.closePath();
-    }
     context.strokeStyle = theme.tooltipTextColor;
     context.lineWidth = theme.hoverGuideWidth;
     context.lineJoin = 'round';
     context.setLineDash([]);
-    context.stroke();
+    context.stroke(marker.path);
     context.restore();
   }
 

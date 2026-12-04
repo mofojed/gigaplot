@@ -21,9 +21,10 @@ import type { Downsampler } from './Downsampler';
 
 /**
  * Outlines are snapped to a grid no coarser than this many pixels, so
- * simplifying them moves no edge more than a quarter of a pixel.
+ * simplifying them moves no edge more than half a pixel. Fills are not
+ * antialiased, so their edges are on whole pixels anyway.
  */
-export const CHOROPLETH_GRID_PIXELS = 0.5;
+export const CHOROPLETH_GRID_PIXELS = 1;
 
 /**
  * A `choropleth` with no more vertices than this, and no more regions than
@@ -58,17 +59,21 @@ const MAX_LEVEL = 40;
 const FULL_DETAIL_SHARE = 0.9;
 
 /**
- * Cells regions too small to see are merged into are this many grid steps
- * across: one to two pixels, so each holds several such regions.
+ * Regions smaller than this many grid steps across, one and a half to three
+ * pixels, are merged into cells as large, rather than outlined: at that size
+ * an outline is mostly border, and there can be about as many of them as
+ * pixels. Cells are placed by where regions' label points fall, so they must
+ * be no smaller than the regions in them, or a run of cells no label falls in
+ * leaves a gap through a tiling of regions.
  */
-const CELL_GRID_STEPS = 4;
+const CELL_GRID_STEPS = 3;
 
 /**
- * Regions smaller than this many grid steps across, two to four pixels,
- * are merged into cells rather than outlined: at that size an outline is
- * mostly border, and there can be about as many of them as pixels.
+ * Islands and holes whose snapped outline is less than this many grid steps
+ * across, one to two pixels, are dropped: hundreds of them line a detailed
+ * coast, each costing as much to outline and hover as a large polygon.
  */
-const SPECK_GRID_STEPS = 8;
+const ISLAND_GRID_STEPS = 2;
 
 /** Edges and regions sampled to tell when a level would change little. */
 const DETAIL_SAMPLES = 50_000;
@@ -272,10 +277,11 @@ function getFullLevel(scaled: ScaledGeometry): Level {
 
 /**
  * Snaps every outline to a grid `grid` apart, dropping vertices that land on
- * the one before. Rings left with no area are dropped, and polygons whose
- * outline is. Regions left with no polygons, or smaller than
- * {@link SPECK_GRID_STEPS} steps of the grid across, are merged into cells
- * {@link CELL_GRID_STEPS} steps across, by where their label point falls.
+ * the one before, spikes, and vertices on a straight line between their
+ * neighbours. Rings left less than {@link ISLAND_GRID_STEPS} across are
+ * dropped, and polygons whose outline is. Regions left with no polygons, or
+ * smaller than {@link CELL_GRID_STEPS} steps of the grid across, are merged
+ * into cells of that size, by where their label point falls.
  *
  * Neighbouring regions share the vertices of their common border, which snap
  * to the same places, so simplifying opens no cracks between them.
@@ -283,15 +289,14 @@ function getFullLevel(scaled: ScaledGeometry): Level {
 function buildLevel(scaled: ScaledGeometry, grid: number): Level {
   const { plot, bounds, labels, regionBounds } = scaled;
   const cellSize = grid * CELL_GRID_STEPS;
-  const speckSize = grid * SPECK_GRID_STEPS;
   const { coordinates, ringStarts, polygonStarts, regionStarts } = plot;
   const regionCount = getRegionCount(plot);
   const originX = bounds.xMin;
   const originY = bounds.yMin;
 
   const isSpeck = (r: number): boolean =>
-    regionBounds[r * 4 + 2] - regionBounds[r * 4] < speckSize &&
-    regionBounds[r * 4 + 3] - regionBounds[r * 4 + 1] < speckSize;
+    regionBounds[r * 4 + 2] - regionBounds[r * 4] < cellSize &&
+    regionBounds[r * 4 + 3] - regionBounds[r * 4 + 1] < cellSize;
   // Snapped rings never have more vertices than the originals, and specks
   // keep none, so a level of a million tiny regions allocates next to nothing
   let maxVertices = 0;
@@ -342,6 +347,21 @@ function buildLevel(scaled: ScaledGeometry, grid: number): Level {
       outCoordinates[start * 2 + 1] === previousY
     ) {
       vertexCount -= 1;
+    }
+    vertexCount = reduceRing(outCoordinates, start, vertexCount);
+    let xLow = Infinity;
+    let xHigh = -Infinity;
+    let yLow = Infinity;
+    let yHigh = -Infinity;
+    for (let v = start; v < vertexCount; v += 1) {
+      xLow = Math.min(xLow, outCoordinates[v * 2]);
+      xHigh = Math.max(xHigh, outCoordinates[v * 2]);
+      yLow = Math.min(yLow, outCoordinates[v * 2 + 1]);
+      yHigh = Math.max(yHigh, outCoordinates[v * 2 + 1]);
+    }
+    if (xHigh - xLow < ISLAND_GRID_STEPS && yHigh - yLow < ISLAND_GRID_STEPS) {
+      vertexCount = start;
+      return false;
     }
     let doubleArea = 0;
     if (vertexCount - start >= 3) {
@@ -404,6 +424,76 @@ function buildLevel(scaled: ScaledGeometry, grid: number): Level {
     vertexCount: vertexCount + cells.count * 4,
     isFull: false,
   };
+}
+
+/** True if `b` is a spike from `a` that returns to it, or lies on `a` to `c`. */
+function isRedundant(
+  points: Float64Array,
+  a: number,
+  b: number,
+  c: number
+): boolean {
+  const ax = points[a * 2];
+  const ay = points[a * 2 + 1];
+  const cx = points[c * 2];
+  const cy = points[c * 2 + 1];
+  if (ax === cx && ay === cy) {
+    return true;
+  }
+  const bx = points[b * 2];
+  const by = points[b * 2 + 1];
+  return (bx - ax) * (cy - by) - (by - ay) * (cx - bx) === 0;
+}
+
+/**
+ * Drops the vertices of a snapped ring, `points` `start` to `end`, that draw
+ * nothing: spikes out and straight back, and vertices on a straight line
+ * between their neighbours, which snapping a jagged coast leaves plenty of.
+ * Points are whole grid steps, so the tests are exact, and they only look at
+ * a vertex and its neighbours, so two regions sharing a border drop the same
+ * vertices from it and stay joined. Returns the ring's new end.
+ */
+function reduceRing(points: Float64Array, start: number, end: number): number {
+  let w = start;
+  for (let r = start; r < end; r += 1) {
+    points[w * 2] = points[r * 2];
+    points[w * 2 + 1] = points[r * 2 + 1];
+    w += 1;
+    while (w - start >= 3 && isRedundant(points, w - 3, w - 2, w - 1)) {
+      const isSpike =
+        points[(w - 3) * 2] === points[(w - 1) * 2] &&
+        points[(w - 3) * 2 + 1] === points[(w - 1) * 2 + 1];
+      if (isSpike) {
+        w -= 2;
+      } else {
+        points[(w - 2) * 2] = points[(w - 1) * 2];
+        points[(w - 2) * 2 + 1] = points[(w - 1) * 2 + 1];
+        w -= 1;
+      }
+    }
+  }
+  // The same across where the ring closes, from either side
+  let isChanged = true;
+  while (isChanged && w - start >= 3) {
+    isChanged = false;
+    const last = w - 1;
+    if (isRedundant(points, last - 1, last, start)) {
+      const isSpike =
+        points[(last - 1) * 2] === points[start * 2] &&
+        points[(last - 1) * 2 + 1] === points[start * 2 + 1];
+      w -= isSpike ? 2 : 1;
+      isChanged = true;
+    } else if (isRedundant(points, last, start, start + 1)) {
+      const isSpike =
+        points[last * 2] === points[(start + 1) * 2] &&
+        points[last * 2 + 1] === points[(start + 1) * 2 + 1];
+      const removed = isSpike ? 2 : 1;
+      points.copyWithin(start * 2, (start + removed) * 2, w * 2);
+      w -= removed;
+      isChanged = true;
+    }
+  }
+  return w;
 }
 
 /** Groups regions by the cell of a grid `size` apart their label falls in. */
@@ -474,7 +564,7 @@ function getLevel(scaled: ScaledGeometry, level: number): Level {
   if (
     level >= scaled.fullLevel ||
     // Too fine to simplify most edges, or to merge any region
-    (grid <= scaled.shortEdge && grid * SPECK_GRID_STEPS <= scaled.smallRegion)
+    (grid <= scaled.shortEdge && grid * CELL_GRID_STEPS <= scaled.smallRegion)
   ) {
     return getFullLevel(scaled);
   }
@@ -823,11 +913,13 @@ function findReusableWindow(
  *
  * - Outlines are snapped to a grid of at most
  *   {@link CHOROPLETH_GRID_PIXELS} pixels, a power of two fraction of the
- *   geometry's extent, dropping vertices that land together. Neighbours
- *   share their borders' vertices, so they stay joined without cracks.
- * - Regions smaller than two to four pixels across, or left with no area,
- *   are merged into cells of one to two pixels, by where they fall, each drawn as a square of the mean of
- *   its regions' values, weighted by area. So a million regions zoomed out
+ *   geometry's extent, dropping vertices that land together, spikes, and
+ *   vertices on straight lines, and islands and holes a pixel or two across.
+ *   Neighbours share their borders' vertices, and each step only looks at a
+ *   vertex and its neighbours, so they stay joined without cracks.
+ * - Regions smaller than one and a half to three pixels across, or left
+ *   with no area, are merged into cells of that size, by where they fall,
+ *   each drawn as a square of the mean of its regions' values, weighted by area. So a million regions zoomed out
  *   draw as about as many squares as there are pixels, without leaving holes.
  * - When a level of detail is still too large to return whole, only the
  *   regions near the viewport are returned, in a window aligned to tiles

@@ -197,3 +197,76 @@ it('snaps outlines in the scales they are drawn on', () => {
   expect(yMax).toBeGreaterThan(59);
   expect(yMax).toBeLessThan(61);
 });
+
+function ringArea(coordinates: Float64Array, start: number, end: number) {
+  let area = 0;
+  for (let i = start; i < end; i += 2) {
+    const next = i + 2 < end ? i + 2 : start;
+    area +=
+      coordinates[i] * coordinates[next + 1] -
+      coordinates[next] * coordinates[i + 1];
+  }
+  return Math.abs(area / 2);
+}
+
+it('leaves no gaps where a tiling of regions merges into cells', () => {
+  // Squares a little over two grid steps across, so cells must be larger
+  const tiles = createGrid(SIZE, 0.7);
+  const extent = SIZE * 0.7;
+  const result = choroplethDownsampler(
+    choroplethSeriesData(tiles, values),
+    request({ xMin: 0, xMax: extent, yMin: 0, yMax: extent }, extent / 0.4)
+  );
+  const { coordinates, ringStarts } = result.geometry as RegionGeometry;
+  let area = 0;
+  for (let r = 0; r < ringStarts.length - 1; r += 1) {
+    area += ringArea(coordinates, ringStarts[r] * 2, ringStarts[r + 1] * 2);
+  }
+
+  expect(sumCounts(result)).toBe(SIZE * SIZE);
+  expect(area).toBeGreaterThanOrEqual(extent * extent * 0.999);
+});
+
+it('simplifies a detailed border the same way on both sides', () => {
+  // A border too jagged to see, shared by two squares, and specks of islands
+  const border: [number, number][] = [];
+  for (let i = 0; i <= 130_000; i += 1) {
+    border.push([1 + (i % 2) * 1e-6, i / 130_000]);
+  }
+  const islands = Array.from({ length: 10 }, (_unused, i) => [
+    [
+      [0.2 + i * 0.05, 0.5],
+      [0.205 + i * 0.05, 0.5],
+      [0.205 + i * 0.05, 0.505],
+    ],
+  ]);
+  const detailed = createRegionGeometry([
+    [[[[0, 0], ...border, [0, 1]]], ...islands],
+    [[[[2, 1], ...[...border].reverse(), [2, 0]]]],
+  ]);
+  const result = choroplethDownsampler(
+    choroplethSeriesData(detailed, [0, 1]),
+    request({ xMin: 0, xMax: 2, yMin: 0, yMax: 2 }, 100)
+  );
+  const simple = result.geometry as RegionGeometry;
+  const { coordinates, regionStarts, polygonStarts, ringStarts } = simple;
+  const onBorder = (region: number) => {
+    const points = new Set<string>();
+    const first = ringStarts[polygonStarts[regionStarts[region]]];
+    const last = ringStarts[polygonStarts[regionStarts[region + 1]]];
+    for (let v = first; v < last; v += 1) {
+      const [x, y] = [coordinates[v * 2], coordinates[v * 2 + 1]];
+      if (Math.abs(x - 1) < 0.1) {
+        points.add(`${x.toFixed(9)},${y.toFixed(9)}`);
+      }
+    }
+    return points;
+  };
+
+  expect(getRegionCount(simple)).toBe(2);
+  expect(coordinates.length / 2).toBeLessThan(20);
+  // The islands are gone, and both sides keep the same border vertices
+  expect(regionStarts[1] - regionStarts[0]).toBe(1);
+  expect(onBorder(0)).toEqual(onBorder(1));
+  expect(onBorder(0).size).toBeGreaterThanOrEqual(2);
+});
