@@ -1,12 +1,14 @@
 import {
   appendSeriesData,
   boundsEqual,
+  copySeriesData,
   createSeriesData,
   ensureSeriesCapacity,
   ganttSeriesDataFromArrays,
   getSeriesBounds,
   ohlcSeriesDataFromArrays,
   padBounds,
+  pieSeriesData,
   seriesDataFromArrays,
   trimSeriesData,
   unionBounds,
@@ -194,5 +196,16 @@ describe('gantt series data', () => {
       yMin: -0.5,
       yMax: 3.5,
     });
+  });
+});
+
+describe('pie series data', () => {
+  it('keeps the labels in step through appends, trims, and copies', () => {
+    const data = pieSeriesData(['a', 'b'], [1, 2]);
+    appendSeriesData(data, pieSeriesData(['c', 'd', 'e'], [3, 4, 5]));
+    trimSeriesData(data, 1);
+    const copy = copySeriesData(data);
+    expect(copy.labels).toEqual(['b', 'c', 'd', 'e']);
+    expect(Array.from(copy.y.subarray(0, copy.length))).toEqual([2, 3, 4, 5]);
   });
 });

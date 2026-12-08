@@ -18,6 +18,7 @@ import DownsamplingIndicator from "./DownsamplingIndicator";
 import LayeredGigaplotView, {
   type LayeredGigaplotViewProps,
 } from "./LayeredGigaplotView";
+import PieGigaplotView, { type PieGigaplotViewProps } from "./PieGigaplotView";
 import TableDataSource, {
   type InstantFormatterFactory,
   type TableDataSourceOptions,
@@ -269,19 +270,25 @@ function TableGigaplotView({
 }
 
 /**
- * A 2D plot of layers, each from a table of its own, or a plot of one table,
- * which is how 3D plots are sent.
+ * A 2D plot of layers, each from a table of its own, a plot of one table,
+ * which is how 3D plots are sent, or a pie.
  */
 export type GigaplotViewProps =
-  (TableGigaplotViewProps & { layers?: undefined }) | LayeredGigaplotViewProps;
+  | (TableGigaplotViewProps & { layers?: undefined })
+  | LayeredGigaplotViewProps
+  | (PieGigaplotViewProps & { layers?: undefined });
 
 export function GigaplotView(props: GigaplotViewProps): JSX.Element {
+  if (props.layers == null && props.type === "pie") {
+    // eslint-disable-next-line react/jsx-props-no-spreading
+    return <PieGigaplotView {...(props as PieGigaplotViewProps)} />;
+  }
   if (props.layers != null) {
     // eslint-disable-next-line react/jsx-props-no-spreading
     return <LayeredGigaplotView {...props} />;
   }
   // eslint-disable-next-line react/jsx-props-no-spreading
-  return <TableGigaplotView {...props} />;
+  return <TableGigaplotView {...(props as TableGigaplotViewProps)} />;
 }
 
 export default GigaplotView;

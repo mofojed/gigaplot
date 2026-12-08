@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping, Sequence, TypedDict, Union
 
-from deephaven import agg, new_table, ui
+from deephaven import agg, merge, new_table, ui
 from deephaven import updateby as uby
 from deephaven.column import string_col
 from deephaven.table import Table
@@ -32,6 +32,8 @@ __all__ = [
     "GradientStop",
     "LegendPosition",
     "LinearGradient",
+    "PieDirection",
+    "PieTextPart",
     "Plot",
     "PointScaling",
     "TooltipPart",
@@ -47,6 +49,7 @@ __all__ = [
     "line3d",
     "linear_gradient",
     "ohlc",
+    "pie",
     "scatter",
     "scatter3d",
 ]
@@ -62,6 +65,7 @@ SeriesType = Literal[
     "candlestick",
     "gantt",
     "choropleth",
+    "pie",
     "scatter3d",
     "line3d",
 ]
@@ -72,6 +76,24 @@ _GANTT_GROUP = "__GigaplotGroup"
 
 # Must match GEOJSON_COLUMN in ChoroplethTableSource.ts
 _GEOJSON_COLUMN = "GeoJSON"
+
+# Must match PIE_LABEL_COLUMN and PIE_VALUE_COLUMN in PieTableSource.ts
+_PIE_LABEL = "__GigaplotLabel"
+_PIE_VALUE = "__GigaplotValue"
+_PIE_TOTAL = "__GigaplotTotal"
+_PIE_COUNT = "__GigaplotCount"
+_PIE_SHOWN_TOTAL = "__GigaplotShownTotal"
+_PIE_SHOWN_COUNT = "__GigaplotShownCount"
+
+PieDirection = Literal["clockwise", "counterclockwise"]
+"""Which way a pie's slices follow each other from the first."""
+
+_PIE_DIRECTIONS = ("clockwise", "counterclockwise")
+
+PieTextPart = Literal["label", "value", "percent"]
+"""A part of the text written on each slice of a pie."""
+
+_PIE_TEXT_PARTS = ("label", "value", "percent")
 
 Projection = Literal["mercator", "equirectangular"]
 """
@@ -2215,4 +2237,233 @@ def line3d(
         x_range,
         y_range,
         z_range,
+    )
+
+
+def _pie_slices(
+    table: Table,
+    names: str,
+    values: str | None,
+    max_slices: int | None,
+    sort: bool,
+    other_label: str,
+) -> Table:
+    """
+    A pie's slices: the total of ``values``, or the count of rows, per value
+    of ``names``, labelled as text, leaving out totals that are not
+    positive. With ``max_slices``, only the largest are kept, and one more
+    row, labelled ``other_label``, totals the rest. Every step follows a
+    ticking table.
+    """
+    if values is None:
+        totals = table.count_by(_PIE_VALUE, by=[names])
+    else:
+        totals = table.agg_by([agg.sum_(f"{_PIE_VALUE} = {values}")], by=[names])
+    slices = (
+        totals.where(f"!isNull({_PIE_VALUE}) && {_PIE_VALUE} > 0")
+        .update_view(
+            f"{_PIE_LABEL} = isNull({names}) ? `null` : String.valueOf({names})"
+        )
+        .view([_PIE_LABEL, _PIE_VALUE])
+    )
+    if max_slices is None:
+        return slices.sort_descending(_PIE_VALUE) if sort else slices
+    largest = slices.sort_descending(_PIE_VALUE).head(max_slices)
+    # The label is a table of its own, so it is never written into a formula
+    label = new_table([string_col(_PIE_LABEL, [other_label])])
+    other = (
+        slices.agg_by(
+            [agg.sum_(f"{_PIE_TOTAL} = {_PIE_VALUE}"), agg.count_(_PIE_COUNT)]
+        )
+        .join(
+            largest.agg_by(
+                [
+                    agg.sum_(f"{_PIE_SHOWN_TOTAL} = {_PIE_VALUE}"),
+                    agg.count_(_PIE_SHOWN_COUNT),
+                ]
+            ),
+            on=[],
+        )
+        .where(f"{_PIE_COUNT} > {_PIE_SHOWN_COUNT}")
+        .update_view(f"{_PIE_VALUE} = {_PIE_TOTAL} - {_PIE_SHOWN_TOTAL}")
+        .join(label, on=[])
+        .view([_PIE_LABEL, _PIE_VALUE])
+    )
+    # Unsorted, the largest slices keep the order their names first appear in
+    shown = largest if sort else slices.where_in(largest, cols=[_PIE_LABEL])
+    return merge([shown, other])
+
+
+def _parse_text_info(text_info: str | Sequence[PieTextPart]) -> list[str]:
+    if isinstance(text_info, str):
+        parts = [] if text_info == "none" else text_info.split("+")
+    else:
+        parts = list(text_info)
+    unknown = [part for part in parts if part not in _PIE_TEXT_PARTS]
+    if unknown:
+        raise ValueError(
+            f"Unknown text_info parts {unknown}; expected some of {list(_PIE_TEXT_PARTS)}, joined with '+', or 'none'"
+        )
+    return parts
+
+
+@ui.component
+def _pie(
+    table: Table,
+    names: str,
+    values: str | None,
+    max_slices: int | None,
+    sort: bool,
+    other_label: str,
+    props: dict[str, Any],
+) -> ui.BaseElement:
+    # Summed once per input, so rendering the pie again does not aggregate again
+    slices = ui.use_memo(
+        lambda: _pie_slices(table, names, values, max_slices, sort, other_label),
+        [table, names, values, max_slices, sort, other_label],
+    )
+    # The name must match the key in the mapping in GigaplotPlugin.ts
+    return ui.BaseElement(
+        "deephaven_plugin_gigaplot.gigaplot", type="pie", table=slices, **props
+    )
+
+
+def pie(
+    table: Table,
+    names: str,
+    values: str | None = None,
+    title: str | None = None,
+    labels: Mapping[str, str] | None = None,
+    color_discrete_sequence: Sequence[str] | None = None,
+    color_discrete_map: Mapping[str, str] | None = None,
+    opacity: float | None = None,
+    hole: float | None = None,
+    text_info: str | Sequence[PieTextPart] = "percent",
+    sort: bool = True,
+    direction: PieDirection = "clockwise",
+    rotation: float = 0,
+    max_slices: int | None = 100,
+    other_label: str = "Other",
+    tooltip: bool = True,
+    legend_position: LegendPosition = "right",
+) -> ui.BaseElement:
+    """
+    Plot the share of a total each category of a table has, as the slices of
+    a pie. Values are summed per category on the server, so the table can
+    have any number of rows, and a ticking table updates the pie live, each
+    category keeping its color as its slice grows, shrinks, and moves.
+    Hovering a slice lists its value and share.
+
+    Examples:
+        Population by continent::
+
+            pie(countries, names="Continent", values="Pop")
+
+        A donut of the number of trades per exchange::
+
+            pie(trades, names="Exchange", hole=0.5)
+
+    Args:
+        table: The table to plot, in any order. Rows sharing a value of
+            ``names`` are one slice.
+        names: The column of each row's category, which names its slice. Any
+            type; slices are labelled with its values as text.
+        values: The column of the values to sum per slice. Defaults to
+            counting the rows of each category. Only positive totals are
+            drawn.
+        title: Optional title for the plot.
+        labels: Names for columns in place of their own, such as
+            ``{"Pop": "Population"}``, which tooltips list the values under.
+        color_discrete_sequence: Colors for the slices in turn, in place of
+            the theme's.
+        color_discrete_map: Colors of slices by category, as CSS colors.
+            Others take the colors in turn.
+        opacity: Opacity of the slices, from 0, transparent, to 1, the
+            default.
+        hole: Fraction of the radius to cut out of the middle, from 0, a full
+            pie, the default, to below 1, for a donut.
+        text_info: What to write on each slice with room for it, a line each:
+            "label", "value", or "percent", joined with "+" such as
+            "label+percent", as in plotly, or a list of them, or "none".
+            Defaults to "percent".
+        sort: Order slices from largest to smallest, the default, or keep the
+            order their categories first appear in.
+        direction: Which way slices follow each other from the first:
+            "clockwise", the default, or "counterclockwise".
+        rotation: Degrees clockwise from 12 o'clock that the first slice
+            starts at.
+        max_slices: The most slices to draw. The rest are totalled in one
+            more slice, labelled ``other_label``, so a table of many
+            categories only sends what can be seen. Pass None to draw every
+            category.
+        other_label: The label of the slice the rest are totalled in.
+        tooltip: Outline the slice under the cursor and list its value and
+            share.
+        legend_position: Where to list the slices: "right", the default,
+            beside the pie, or "overlay" across the top.
+
+    Returns:
+        The plot element.
+    """
+    if not isinstance(names, str) or not names:
+        raise ValueError(f"names must be a column name, got {names!r}")
+    if values is not None and (not isinstance(values, str) or not values):
+        raise ValueError(f"values must be a column name or None, got {values!r}")
+    for column in (names, values):
+        if column is not None and column not in table.definition:
+            raise ValueError(f"Column {column!r} is not in the table")
+    if values == names:
+        raise ValueError("names and values must be different columns")
+    if hole is not None and not 0 <= float(hole) < 1:
+        raise ValueError(f"hole must be at least 0 and below 1, got {hole!r}")
+    if opacity is not None and not 0 <= float(opacity) <= 1:
+        raise ValueError(f"opacity must be from 0 to 1, got {opacity!r}")
+    if max_slices is not None and (
+        isinstance(max_slices, bool)
+        or not isinstance(max_slices, int)
+        or max_slices < 1
+    ):
+        raise ValueError(
+            f"max_slices must be a positive int or None, got {max_slices!r}"
+        )
+    if direction not in _PIE_DIRECTIONS:
+        raise ValueError(
+            f"direction must be one of {list(_PIE_DIRECTIONS)}, got {direction!r}"
+        )
+    if legend_position not in _LEGEND_POSITIONS:
+        raise ValueError(
+            f"legend_position must be one of {list(_LEGEND_POSITIONS)}, got {legend_position!r}"
+        )
+    if not isinstance(tooltip, bool):
+        raise ValueError(f"tooltip must be a bool for a pie, got {tooltip!r}")
+    value_label = "count" if values is None else values
+    return _pie(
+        table,
+        names,
+        values,
+        max_slices,
+        bool(sort),
+        str(other_label),
+        {
+            "title": title,
+            "value_label": (labels or {}).get(value_label, value_label),
+            "hole": None if hole is None else float(hole),
+            "sort": bool(sort),
+            "direction": direction,
+            "rotation": float(rotation),
+            "text_info": _parse_text_info(text_info),
+            "opacity": None if opacity is None else float(opacity),
+            "colorway": (
+                [str(color) for color in color_discrete_sequence]
+                if color_discrete_sequence
+                else None
+            ),
+            "color_map": (
+                {str(key): str(value) for key, value in color_discrete_map.items()}
+                if color_discrete_map
+                else None
+            ),
+            "tooltip": tooltip,
+            "legend_position": legend_position,
+        },
     )

@@ -356,6 +356,38 @@ of the 2D view.
 and `depthFade` fades data with distance, which together with `showAxes:
 false` and a camera inside the box makes a star field.
 
+## Pie charts
+
+`pie` series are drawn by `PieView`, with `PiePlot` as its React wrapper, a
+pie per series side by side, each under its name when there are several. A
+pie has no axes or viewport, so it shares the model, sources, theme, and
+`LegendPainter`, but nothing else of the 2D view.
+
+- **Data.** A pie's `SeriesData` carries `labels` beside its values in `y`.
+  `layoutPie` sums rows sharing a label, drops values that are not positive,
+  orders slices largest first unless `sort` is off, and turns each share into
+  angles from 12 o'clock, clockwise unless `direction` says otherwise. Pies
+  are never downsampled, so `PieView` asks for each series once and then
+  applies deltas, keeping its own copy, as `Plot3DView` does.
+- **Colors.** Each label takes the next color of the colorway the first time
+  any pie draws it, and keeps it, so slices of a live pie keep their colors
+  as they change size and place, and pies sharing labels share colors. A
+  series' `sliceColors` names colors by label, which use none of the
+  colorway.
+- **Layers.** Three canvases: the data, the legend, and hover. `PiePainter`
+  draws every slice, cut apart by outlines in `pieBorderColor`, and writes
+  each slice's `textInfo` on it in a color contrasting with the slice, only
+  where it fits. The legend lists each label once, beside the pies by
+  default, or in a row of its own across the top. `PieHoverPainter` outlines
+  the slice under the cursor, and lists its value and share in the same
+  tooltip box 3D plots use.
+- **Rendering.** Pies are drawn with Canvas 2D, and report `canvas` as their
+  renderer. A pie is at most a few hundred arcs, which a canvas draws exactly
+  antialiased in well under a millisecond, so there is nothing for the GPU to
+  speed up. 2D and 3D renderers do not declare `pie`, so a pie series in a
+  `Plot` or `Plot3D` fails with a clear "cannot draw" error, and `PieView`
+  refuses other series the same way.
+
 ## Scales
 
 Each axis has a [scale](scales.md), linear unless the shape or the plot's
@@ -418,7 +450,8 @@ change and hands the result to both `AxisPainter` and the renderer. See
 Interactive legends (toggling series), hover on
 plots under a CSS transform (the
 cursor is mapped through the bounding client rect), scales on 3D axes, series
-types beyond scatter, line, area, OHLC, candlestick, gantt, and choropleth,
+types beyond scatter, line, area, OHLC, candlestick, gantt, choropleth, and
+pie,
 map projections beyond Mercator and equirectangular, which a y scale and an
 aspect ratio make, and 3D series types beyond scatter and line. The Deephaven backed data source lives in
 the [plugin](../../../deephaven-plugin-gigaplot), not in this package.

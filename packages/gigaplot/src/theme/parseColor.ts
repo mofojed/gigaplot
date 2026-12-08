@@ -88,4 +88,32 @@ export function parseColor(color: string): Rgba {
   return parseWithCanvas(trimmed) ?? [0, 0, 0, 1];
 }
 
+function relativeLuminance(color: string): number {
+  const [r, g, b] = parseColor(color).map(channel =>
+    channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  );
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Whichever of the candidates reads best on `background`. */
+export function pickContrastingColor(
+  background: string,
+  candidates: readonly string[]
+): string {
+  const backgroundLuminance = relativeLuminance(background);
+  let best = candidates[0];
+  let bestContrast = -1;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const luminance = relativeLuminance(candidates[i]);
+    const contrast =
+      (Math.max(luminance, backgroundLuminance) + 0.05) /
+      (Math.min(luminance, backgroundLuminance) + 0.05);
+    if (contrast > bestContrast) {
+      best = candidates[i];
+      bestContrast = contrast;
+    }
+  }
+  return best;
+}
+
 export default parseColor;

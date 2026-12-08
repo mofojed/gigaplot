@@ -203,6 +203,8 @@ const EXAMPLES = [
   "choropleth-counties",
   "choropleth-world",
   "choropleth-hex",
+  "pie",
+  "pie-live",
   "downsample",
   "streaming",
   "scatter-3d",
@@ -393,6 +395,21 @@ test("recolors a ticking choropleth in place", async ({ page }) => {
   await expect
     .poll(async () => (await canvas.screenshot()).equals(before))
     .toBe(false);
+  await expect(page.getByTestId("plot-error")).toHaveCount(0);
+});
+
+test("redraws a live pie as it ticks", async ({ page }) => {
+  await page.getByTestId("example-pie-live").click();
+  await expectReady(page);
+  await expectDrawn(page);
+  await expect(page.getByTestId("active-renderer")).toContainText("canvas");
+
+  const canvas = page.locator(DATA_CANVAS);
+  const before = await canvas.screenshot();
+  await expect
+    .poll(async () => (await canvas.screenshot()).equals(before))
+    .toBe(false);
+  await page.getByTestId("toggle-streaming").click();
   await expect(page.getByTestId("plot-error")).toHaveCount(0);
 });
 
@@ -639,6 +656,20 @@ test.describe("hover", () => {
     expect(await getHoverInkFraction(page)).toBe(0);
 
     await hoverDataAt(page, 0.5, 0.5);
+    await expect.poll(() => getHoverInkFraction(page)).toBeGreaterThan(0.002);
+  });
+
+  test("only shows a pie tooltip over a slice", async ({ page }) => {
+    await page.getByTestId("example-pie").click();
+    await expectReady(page);
+    await expectDrawn(page);
+    // Two pies side by side leave the bottom corners empty
+    await hoverDataAt(page, 0.01, 0.99);
+    await page.waitForTimeout(200);
+    expect(await getHoverInkFraction(page)).toBe(0);
+
+    // Asia, the largest slice of the first pie, right of its center
+    await hoverDataAt(page, 0.3, 0.5);
     await expect.poll(() => getHoverInkFraction(page)).toBeGreaterThan(0.002);
   });
 

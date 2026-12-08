@@ -21,6 +21,7 @@ export type PlotSeriesType =
   | 'candlestick'
   | 'gantt'
   | 'choropleth'
+  | 'pie'
   | 'scatter3d'
   | 'line3d';
 
@@ -62,6 +63,14 @@ export function isGanttSeriesType(type: PlotSeriesType): boolean {
  */
 export function isChoroplethSeriesType(type: PlotSeriesType): boolean {
   return type === 'choropleth';
+}
+
+/**
+ * True for series drawn as a pie of slices, a slice per label, sized by
+ * value. Pies are drawn by `PieView`, not by a 2D or 3D plot.
+ */
+export function isPieSeriesType(type: PlotSeriesType): boolean {
+  return type === 'pie';
 }
 
 /** Half the height of a row of a `gantt` series, in y units: rows are 1 apart. */
@@ -118,6 +127,9 @@ export interface PixelSize {
  * reports. The geometry is shared, never copied, so deltas to a choropleth
  * `update` its values or `replace` it whole; appending or trimming rows
  * would leave them out of step with the regions.
+ *
+ * `pie` series carry `labels`, the name of each slice, with `y` its value
+ * and `x` its row. Rows sharing a label are one slice.
  */
 export interface SeriesData {
   x: Float64Array;
@@ -130,6 +142,7 @@ export interface SeriesData {
   base?: Float64Array;
   value?: Float64Array;
   geometry?: RegionGeometry;
+  labels?: string[];
   length: number;
 }
 
@@ -151,6 +164,14 @@ export type ChoroplethSeriesData = SeriesData & {
   value: Float64Array;
   geometry: RegionGeometry;
 };
+
+/** {@link SeriesData} with the `labels` of a `pie` series' slices. */
+export type PieSeriesData = SeriesData & { labels: string[] };
+
+/** True if `data` carries a label per row, as a `pie` does. */
+export function isPieSeriesData(data: SeriesData): data is PieSeriesData {
+  return data.labels != null;
+}
 
 /** True if `data` carries regions and their values, as a `choropleth` does. */
 export function isChoroplethSeriesData(
@@ -270,6 +291,11 @@ export interface SeriesStyle {
    * Defaults to true. Turn it off for a layer of outlines only.
    */
   colorBar?: boolean;
+  /**
+   * Colors of a `pie` series' slices, by label. Other slices take the
+   * theme's colorway in turn.
+   */
+  sliceColors?: Readonly<Record<string, string>>;
 }
 
 /** Describes a single series without providing any of its data. */
@@ -522,6 +548,9 @@ export function createSeriesDataLike(
   if (data.geometry != null) {
     created.geometry = data.geometry;
   }
+  if (data.labels != null) {
+    created.labels = new Array<string>(capacity).fill('');
+  }
   return created;
 }
 
@@ -551,6 +580,9 @@ export function copySeriesPoint(
   }
   if (target.value != null) {
     target.value[to] = source.value?.[from] ?? Number.NaN;
+  }
+  if (target.labels != null) {
+    target.labels[to] = source.labels?.[from] ?? '';
   }
 }
 /* eslint-enable no-param-reassign */
@@ -635,6 +667,28 @@ export function ganttSeriesDataFromArrays(
 }
 
 /**
+ * Creates the data of a `pie` series: a slice per label, sized by its value.
+ * Rows sharing a label are drawn as one slice of their total.
+ */
+export function pieSeriesData(
+  labels: readonly string[],
+  values: ArrayLike<number>
+): PieSeriesData {
+  const length = Math.min(labels.length, values.length);
+  const data: PieSeriesData = {
+    x: new Float64Array(length),
+    y: new Float64Array(length),
+    labels: labels.slice(0, length),
+    length,
+  };
+  for (let i = 0; i < length; i += 1) {
+    data.x[i] = i;
+    data.y[i] = values[i];
+  }
+  return data;
+}
+
+/**
  * Creates the data of a `choropleth` series: a row per region of `geometry`,
  * with the region's value from `values`, NaN where there is none, at a point
  * inside it.
@@ -706,6 +760,9 @@ export function copySeriesData(data: SeriesData): SeriesData {
   if (data.value != null && copy.value != null) {
     copy.value.set(data.value.subarray(0, data.length));
   }
+  if (data.labels != null) {
+    copy.labels = data.labels.slice(0, data.length);
+  }
   copy.length = data.length;
   return copy;
 }
@@ -754,6 +811,11 @@ export function ensureSeriesCapacity(
   if (data.value != null) {
     data.value = grow(data.value);
   }
+  if (data.labels != null) {
+    const { length } = data.labels;
+    data.labels.length = nextCapacity;
+    data.labels.fill('', length);
+  }
   return data;
 }
 
@@ -791,6 +853,9 @@ export function trimSeriesData(data: SeriesData, count: number): SeriesData {
   }
   if (data.value != null) {
     data.value = data.value.subarray(removed);
+  }
+  if (data.labels != null) {
+    data.labels = data.labels.slice(removed);
   }
   data.length -= removed;
   return data;
@@ -831,6 +896,11 @@ export function appendSeriesData(
   copy(target.z, source.z, Number.NaN);
   copy(target.xEnd, source.xEnd, Number.NaN);
   copy(target.value, source.value, Number.NaN);
+  if (target.labels != null) {
+    for (let i = 0; i < count; i += 1) {
+      target.labels[at + i] = source.labels?.[i] ?? '';
+    }
+  }
   target.length += count;
   return target;
 }

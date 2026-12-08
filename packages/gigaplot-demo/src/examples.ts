@@ -1,5 +1,6 @@
 import {
   LayeredDataSource,
+  PieDataSource,
   createBusinessCalendarScale,
   createExponentialScale,
   createLogScale,
@@ -15,6 +16,7 @@ import {
   generateSpikes,
   seriesDataFromArrays,
   stackSeriesData,
+  type PieOptions,
   type Plot3DCamera,
   type Plot3DPointScaling,
   type BusinessCalendarOptions,
@@ -40,6 +42,7 @@ import { GREAT_SCOTT_EXAMPLE } from "./greatScott";
 import { spiralArm } from "./samplers";
 import { generateCluster3D, generateHelix, generateLorenz } from "./samplers3d";
 import { ClusterJobsSource } from "./sources/ClusterJobsSource";
+import { LivePieSource } from "./sources/LivePieSource";
 import { LorenzSource } from "./sources/LorenzSource";
 import { MarketDataSource } from "./sources/MarketDataSource";
 import { RollingScatterSource } from "./sources/RollingScatterSource";
@@ -80,6 +83,9 @@ export interface Plot3DExampleOptions {
   theme?: PlotThemeOverrides;
 }
 
+/** How a pie example is drawn. Its presence draws the example with `PiePlot`. */
+export type PieExampleOptions = PieOptions;
+
 export interface PlotExample {
   id: string;
   name: string;
@@ -102,6 +108,8 @@ export interface PlotExample {
   plot3d?: Plot3DExampleOptions;
   /** 3D options of each plot, by index, in place of `plot3d`, to mix 2D and 3D plots. */
   plots3d?: (Plot3DExampleOptions | undefined)[];
+  /** Draws the example as pies, with these options. */
+  pie?: PieExampleOptions;
   /** Scales for each plot, by index, in place of its source's. */
   plotScales?: PlotScaleOverrides[];
   /** What the mouse wheel does in each plot. Defaults to zooming. */
@@ -141,6 +149,28 @@ export function getPlot3DOptions(
 ): Plot3DExampleOptions | undefined {
   return example.plots3d?.[index] ?? example.plot3d;
 }
+
+/** Labels of the continents, in the order the population examples list them. */
+const CONTINENTS = [
+  "Asia",
+  "Africa",
+  "Europe",
+  "North America",
+  "South America",
+  "Oceania",
+];
+
+/** Exchanges traded on in the live pie, and when each opens, in ticks. */
+const EXCHANGES = [
+  { label: "NYSE", value: 420 },
+  { label: "Nasdaq", value: 380 },
+  { label: "CBOE", value: 160 },
+  { label: "IEX", value: 60 },
+  { label: "MEMX", value: 90 },
+  { label: "LSE", value: 140, appearsAt: 20 },
+  { label: "Xetra", value: 110, appearsAt: 40 },
+  { label: "TSE", value: 200, appearsAt: 60 },
+];
 
 /** Plots in the "many plots" example. 8x8 grid. */
 export const GRID_PLOT_COUNT = 64;
@@ -956,6 +986,47 @@ export const examples: PlotExample[] = [
       "pixel; zoom in to see them resolve. Start the stream to recompute " +
       "every value ten times a second.",
     createSource: () => createHexFieldSource(),
+  },
+  {
+    id: "pie",
+    name: "Pie",
+    description:
+      "World population by continent in 1950 and 2023, in millions, as two " +
+      "pies side by side. Slices are ordered largest first, and each " +
+      "continent keeps its color in both. Hover a slice for its population " +
+      "and share.",
+    pie: { textInfo: ["label", "percent"] },
+    createSource: () =>
+      new PieDataSource([
+        {
+          id: "1950",
+          name: "1950",
+          labels: CONTINENTS,
+          values: [1379, 228, 549, 172, 114, 13],
+        },
+        {
+          id: "2023",
+          name: "2023",
+          labels: CONTINENTS,
+          values: [4753, 1460, 742, 604, 439, 45],
+        },
+      ]),
+  },
+  {
+    id: "pie-live",
+    name: "Pie (live)",
+    description:
+      "A donut of trading volume by exchange, ticking ten times a second. " +
+      "Slices change size and place as volumes move, and more exchanges " +
+      "open as it runs; each keeps its color throughout.",
+    autoStart: true,
+    pie: { hole: 0.5, textInfo: ["label", "percent"] },
+    createSource: () =>
+      new LivePieSource("Volume", EXCHANGES, {
+        seed: 7,
+        intervalMs: 100,
+        volatility: 0.08,
+      }),
   },
   {
     id: "twin-axes",

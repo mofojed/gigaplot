@@ -5,8 +5,8 @@ data sources that are not tied to Deephaven.
 
 WebGPU is the primary renderer. A Canvas 2D renderer ships as the fallback for
 platforms where WebGPU is unavailable. Scatter, line, area, OHLC,
-candlestick, gantt, and choropleth series are supported in 2D, and scatter and
-line series in 3D. 2D
+candlestick, gantt, and choropleth series are supported in 2D, scatter and
+line series in 3D, and pie series in pie charts. 2D
 axes can be logarithmic, exponential, a power, or Mercator, or skip ranges such
 as the nights and weekends of a business calendar.
 
@@ -122,6 +122,45 @@ source.setValues("gdp", ids.map((id) => latestGdp[id]));
 Maps too detailed to draw whole are simplified to the zoom, and regions too
 small to see merge into averaged cells of about a pixel. See
 [docs/downsampling.md](docs/downsampling.md).
+
+### Pie charts
+
+`PiePlot` draws `pie` series, whose data carries a `labels` column beside the
+values in `y`. Rows sharing a label are one slice. Each series is a pie of its
+own, side by side, sharing a legend, and slices of the same label share a
+color. `PieDataSource` serves them, and `setSlices` replaces a pie's slices,
+such as the totals of a live table:
+
+```tsx
+import { PieDataSource, PiePlot } from "gigaplot";
+
+const source = new PieDataSource([
+  {
+    id: "volume",
+    name: "Volume",
+    labels: ["NYSE", "Nasdaq", "CBOE"],
+    values: [420, 380, 160],
+    style: { sliceColors: { CBOE: "#f85e85" } },
+  },
+]);
+
+<PiePlot
+  source={source}
+  hole={0.5}
+  textInfo={["label", "percent"]}
+  legendPosition="right"
+/>;
+
+// Each label keeps its color as slices change size and place
+source.setSlices("volume", ["NYSE", "Nasdaq", "CBOE", "LSE"], [400, 410, 150, 90]);
+```
+
+Slices are ordered largest first unless `sort={false}`, and run `clockwise`
+from 12 o'clock unless `direction` and `rotation` say otherwise. `textInfo`
+picks what is written on slices with room for it: `label`, `value`, and
+`percent`. Hovering a slice outlines it and lists its value and share. Pies
+are never downsampled, and are drawn with Canvas 2D, as a pie is at most a
+few hundred arcs. `PieView` is the framework free equivalent of `PlotView`.
 
 ### Scales
 

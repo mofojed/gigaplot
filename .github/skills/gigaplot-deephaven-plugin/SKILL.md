@@ -103,6 +103,17 @@ a cold page. Any fix in this area must hold for every order.
   `geojson` table is left out of `LayeredGigaplotView`'s structure key.
   Projections are a y scale: `MercatorScale` in `scales.py`, whose position
   formula must match `createMercatorScale`.
+- `pie` is a `@ui.component`, `_pie`, not a `_Layer`, so it does not layer.
+  `_pie_slices` sums `values` (or counts rows) per `names` on the server,
+  drops totals that are not positive, labels slices as text with
+  `String.valueOf`, keeps the `max_slices` largest, and merges in one row
+  totalling the rest, labelled from a one row table joined on nothing, so the
+  label never goes into a formula. It is memoized on its inputs with
+  `use_memo`. The columns must match `PIE_LABEL_COLUMN` and
+  `PIE_VALUE_COLUMN` in `PieTableSource.ts`. `GigaplotView` renders
+  `PieGigaplotView` for `type="pie"`, whose `PieTableSource` subscribes to
+  the whole slices table and replaces the slices on every update; it holds
+  requests until the first update, so the plot shows it is loading.
 - `scatter3d` and `line3d` render no component: `_plot_3d` returns the
   element directly with the whole table, no `bounds`, and no
   `on_viewport_change`, since 3D data is never downsampled. They send `z`

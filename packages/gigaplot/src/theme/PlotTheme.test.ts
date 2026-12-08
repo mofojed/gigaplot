@@ -107,6 +107,8 @@ describe('reading the theme from CSS', () => {
       // Regions are cut apart in the plot's background
       regionBorderColor: '#020202',
       regionMissingColor: '#030303',
+      // Pie slices are cut apart in the background behind them
+      pieBorderColor: '#010101',
     });
   });
 
@@ -115,6 +117,7 @@ describe('reading the theme from CSS', () => {
       backgroundColor: '--dh-color-chart-bg',
       plotBackgroundColor: '--dh-color-chart-plot-bg',
       regionBorderColor: '--dh-color-chart-plot-bg',
+      pieBorderColor: '--dh-color-chart-bg',
       gridColor: '--dh-color-chart-grid',
       axisColor: '--dh-color-chart-axis-line',
       tickLabelColor: '--dh-color-chart-axis-line-zero',

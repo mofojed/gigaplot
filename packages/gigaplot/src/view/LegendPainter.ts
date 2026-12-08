@@ -34,6 +34,14 @@ const COLOR_BAR_WIDTH_STEP = 8;
 /** Ticks on a color bar are about this many font sizes apart. */
 const COLOR_BAR_TICK_SPACING = 3;
 
+/**
+ * Height of the row an overlay legend is drawn in, at the top of the plot
+ * area, for plots that keep it clear, such as pies.
+ */
+export function getLegendRowHeight(theme: PlotTheme): number {
+  return Math.max(10, theme.legendSwatchSize / 2 + 6) * 2;
+}
+
 /** Reads the data a series draws, for color bars without a value range. */
 export type LegendSeriesData = (seriesId: string) => SeriesData | undefined;
 
@@ -276,7 +284,7 @@ export class LegendPainter {
     const context = this.context as CanvasRenderingContext2D;
     const { legendSwatchSize: swatchSize } = theme;
     let x = area.left + OVERLAY_INSET;
-    const y = area.top + Math.max(10, swatchSize / 2 + 6);
+    const y = area.top + getLegendRowHeight(theme) / 2;
     for (let i = 0; i < shape.series.length; i += 1) {
       const series = shape.series[i];
       if (!isListed(series)) {

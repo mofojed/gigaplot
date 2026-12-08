@@ -91,6 +91,17 @@ export interface PlotTheme {
   regionMissingColor: string;
   /** Thickness in pixels of the bar a color scale is shown in beside the plot. */
   colorBarWidth: number;
+  /**
+   * Outline between the slices of a `pie`, in the background behind it by
+   * default, so slices look cut apart.
+   */
+  pieBorderColor: string;
+  /** Width in pixels of the outline between slices. Zero draws none. */
+  pieBorderWidth: number;
+  /** Space in pixels kept between a pie and the edges of its plot. */
+  piePadding: number;
+  /** Width in pixels of the outline drawn around the hovered slice. */
+  pieHoverBorderWidth: number;
   /** Background of the tooltip box and the axis label for the hovered x. */
   tooltipBackgroundColor: string;
   tooltipTextColor: string;
@@ -186,6 +197,10 @@ export const defaultPlotTheme: Readonly<PlotTheme> = Object.freeze({
   regionBorderMinSize: 5,
   regionMissingColor: '#403e41',
   colorBarWidth: 12,
+  pieBorderColor: '#2d2a2e',
+  pieBorderWidth: 1,
+  piePadding: 16,
+  pieHoverBorderWidth: 2,
   tooltipBackgroundColor: '#403e41',
   tooltipTextColor: '#f0f0ee',
   tooltipBorderColor: '#5b5a5c',
@@ -212,6 +227,8 @@ export const PLOT_THEME_CSS_VARIABLES = Object.freeze({
   plotBackgroundColor: '--dh-color-chart-plot-bg',
   // Regions are outlined in the plot's background, so they look cut apart
   regionBorderColor: '--dh-color-chart-plot-bg',
+  // Pies sit on the plot's background, which outlines cut their slices apart
+  pieBorderColor: '--dh-color-chart-bg',
   gridColor: '--dh-color-chart-grid',
   axisColor: '--dh-color-chart-axis-line',
   // @deephaven/chart colors tick labels with the zero line color

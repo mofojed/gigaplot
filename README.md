@@ -13,7 +13,7 @@ rows.
 gigaplot draws with WebGPU, and falls back to Canvas 2D where WebGPU is not
 available. Sources and renderers can be swapped, and the library does not depend
 on Deephaven. It supports scatter, line, area, OHLC, candlestick, gantt, and
-choropleth plots in 2D, and scatter and line plots in 3D. 2D axes can use log, exponential, power,
+choropleth plots in 2D, scatter and line plots in 3D, and pie charts. 2D axes can use log, exponential, power,
 Mercator, or business calendar scales, and plots can be layered, with a second y axis on
 the right or a second x axis along the top.
 
@@ -202,6 +202,33 @@ gp.choropleth(rates, locations="Fips", color="Rate", geojson=counties, name_key=
 
 See [downsampling](packages/gigaplot/docs/downsampling.md#choroplethdownsampler-default-for-choropleth)
 and the [plugin's map examples](deephaven-plugin-gigaplot/README.md#choropleth-maps).
+
+### Pie charts
+
+Pies show each category's share of a total, with a slice per label, ordered
+largest first. In Deephaven, values are summed per category on the server, so
+a table of any size sends one row per slice, and the largest `max_slices` are
+drawn with the rest totalled in one. A ticking table redraws the pie live, and
+each label keeps its color as its slice grows, shrinks, and changes place.
+
+```ts
+import { PieDataSource, PiePlot } from "gigaplot";
+
+const source = new PieDataSource([
+  { id: "pop", name: "Population", labels: ["Asia", "Africa"], values: [4753, 1460] },
+]);
+
+<PiePlot source={source} hole={0.5} textInfo={["label", "percent"]} />;
+
+// Redraws the pie, each label in the same color
+source.setSlices("pop", ["Asia", "Africa", "Europe"], [4760, 1470, 742]);
+```
+
+```python
+gp.pie(trades, names="Exchange", values="Size", hole=0.5)
+```
+
+See the [plugin's pie examples](deephaven-plugin-gigaplot/README.md#pie-charts).
 
 ## Gallery
 

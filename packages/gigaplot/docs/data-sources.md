@@ -90,6 +90,14 @@ asks once with the shape's bounds as the viewport and expects every point, with
 order given. Give the shape bounds with a z range to fix the box; without one,
 the box fits the data.
 
+`pie` series carry `labels`, a string per row naming its slice, with `y` its
+value and `x` its row. Build them with `pieSeriesData(labels, values)`. Rows
+sharing a label are one slice, and only positive values are drawn. A pie plot
+asks once for every row, with `complete: true`, as a 3D plot does, then
+relies on deltas, so a live pie usually sends a `replace` of every slice when
+anything changes, which is cheap for the few hundred rows a pie can show.
+Every helper keeps `labels` in step through appends, updates, and trims.
+
 Requests carry an `AbortSignal` that fires when a newer viewport supersedes
 them. Honour it for anything expensive.
 
@@ -187,6 +195,9 @@ each area's base is exactly the top of the one below.
   a map of live readings: `setValues` updates values in place with an `update`
   delta and follows the value range, and `setGeometry` replaces the regions.
   Its shape has an `aspectRatio` of 1, as a map is drawn.
+- **`PieDataSource`** — `pie` series whose slices change, such as the totals
+  of a live table: `setSlices` replaces a pie's labels and values with a
+  `replace` delta.
 - **`StreamingDataSource`** — a seeded random walk that appends over time and
   emits `append` deltas. With `maxPoints`, it keeps a rolling window and also
   emits `trimStart` deltas. `tick()` drives it manually so tests do not need

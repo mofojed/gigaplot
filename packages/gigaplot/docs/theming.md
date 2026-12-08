@@ -33,11 +33,13 @@ With no configuration, a plot matches the charts from `@deephaven/components`.
 | `tooltipBorderColor`     | `--dh-color-chart-axis-line`      |
 | `regionBorderColor`      | `--dh-color-chart-plot-bg`        |
 | `regionMissingColor`     | `--dh-color-chart-grid`           |
+| `pieBorderColor`         | `--dh-color-chart-bg`             |
 
 Deephaven has no chart specific tooltip colors, so tooltips use the same ones
 as every other Deephaven tooltip. Nor has it choropleth colors: regions are
 outlined in the plot's background, so they look cut apart, and regions with no
-value are filled like the grid. It has no continuous color scale either, so
+value are filled like the grid. Pie slices are outlined in the background
+behind the pie, for the same reason. It has no continuous color scale either, so
 `colorScale` is Plasma, the default of plotly express and so of `dx`.
 
 `--dh-color-chart-colorway` is a whitespace separated list of colors, as in
@@ -118,6 +120,10 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 | `regionBorderMinSize` | `5`                        | Regions are outlined only while they average at least this many pixels across |
 | `regionMissingColor`  | `#403e41`                  | `choropleth` regions with no value             |
 | `colorBarWidth`       | `12`                       | Thickness of the color bar beside a plot of a `choropleth` |
+| `pieBorderColor`      | `#2d2a2e`                  | Outline between the slices of a `pie`          |
+| `pieBorderWidth`      | `1`                        | Width of the outline between slices; zero draws none |
+| `piePadding`          | `16`                       | Space between a pie and the edges of its plot  |
+| `pieHoverBorderWidth` | `2`                        | Outline of the hovered slice, in the tooltip's text color |
 | `tooltipBackgroundColor` | `#403e41`               | Tooltip box and hovered x axis label           |
 | `tooltipTextColor`    | `#f0f0ee`                  | Tooltip box and hovered x axis label text      |
 | `tooltipBorderColor`  | `#5b5a5c`                  | Tooltip box and hovered x axis label border    |
@@ -133,7 +139,8 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 
 Hovered y values labelled on the y axis are filled with their series' color,
 with whichever of `backgroundColor` and `tooltipTextColor` contrasts more as
-their text.
+their text. Text on pie slices picks its color the same way, from each
+slice's color.
 
 A plot whose shape has an `xAxisLabel` or `yAxisLabel` draws it as an axis
 title. The y title adds its width to the left margin, and the bottom margin

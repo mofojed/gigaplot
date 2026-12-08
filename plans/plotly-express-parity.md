@@ -18,10 +18,11 @@ November 2026.
 | `candlestick`   | `dx.candlestick` |
 | `gantt`         | `dx.timeline`    |
 | `choropleth`    | `px.choropleth`  |
+| `pie`           | `dx.pie`         |
 | `scatter3d`     | `dx.scatter_3d`  |
 | `line3d`        | `dx.line_3d`     |
 
-Other dx plot types (bar, histogram, box, pie, the other maps, and so on) are
+Other dx plot types (bar, histogram, box, the other maps, and so on) are
 out of scope here. `choropleth` follows plotly express's `px.choropleth`, since
 dx has none.
 
@@ -142,6 +143,25 @@ outlines, and downsamples maps of many detailed regions in the browser.
 | `fitbounds="locations"`: zoom to the regions with values                         | Library |
 | Server side matching of rows to regions, for tables of millions of regions      | Plugin  |
 | `scatter_geo`, `line_geo`: points and lines in longitude and latitude, as layers on the Mercator axis already draw them | Python  |
+
+### pie
+
+`names`, `values`, `title`, `labels` (for the values column), `opacity`,
+`hole`, `color_discrete_sequence`, and `color_discrete_map` are done, as in
+`dx.pie`, and rows are counted when `values` is not given. gigaplot sums
+values per category on the server, keeps only the largest `max_slices` with
+the rest totalled in one slice, follows ticking tables with each category
+keeping its color, and also takes plotly's `textinfo` as `text_info`, `sort`,
+`direction`, and `rotation`.
+
+| dx feature                                                               | Work in |
+| ------------------------------------------------------------------------ | ------- |
+| `color`: a column of its own to pick slice colors by, apart from `names` | Plugin  |
+| `hover_name` and more columns in hover                                   | Library |
+| `labels` for `names`, which titles nothing yet                           | Plugin  |
+| Text outside slices too small for it, as plotly does by default          | Library |
+| Pulling slices out, with `pull` through `unsafe_update_figure`           | Library |
+| Events and an interactive legend, as in section 1                        | Library |
 
 ### scatter3d
 

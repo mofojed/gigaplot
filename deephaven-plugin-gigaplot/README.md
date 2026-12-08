@@ -161,7 +161,7 @@ For a tour of everything below in one `deephaven.ui` dashboard, with live market
 
 ![The showcase dashboard with other tabs open: a 6 million point galaxy, the Lorenz attractor in 3D, venue share as a percent stacked area, and growth on a log axis](./_assets/showcase-dashboard-tabs.png)
 
-There is a function per plot type, like `deephaven.plot.express`: `gp.line`, `gp.scatter`, `gp.area`, `gp.ohlc`, `gp.candlestick`, `gp.gantt`, and `gp.choropleth`, and in 3D `gp.scatter3d` and `gp.line3d`. They share the options below, except where [3D plots](#3d-plots) say otherwise. 2D plots also take `x_scale` and `y_scale`, for [market hours and other scales](#market-hours-and-other-scales), and `x_axis` and `y_axis`, to [layer them](#layers-and-twin-axes) with `gp.layer`.
+There is a function per plot type, like `deephaven.plot.express`: `gp.line`, `gp.scatter`, `gp.area`, `gp.ohlc`, `gp.candlestick`, `gp.gantt`, and `gp.choropleth`, in 3D `gp.scatter3d` and `gp.line3d`, and `gp.pie`. They share the options below, except where [3D plots](#3d-plots) and [pie charts](#pie-charts) say otherwise. 2D plots also take `x_scale` and `y_scale`, for [market hours and other scales](#market-hours-and-other-scales), and `x_axis` and `y_axis`, to [layer them](#layers-and-twin-axes) with `gp.layer`.
 
 Numeric and `Instant` columns are supported.
 `Instant` values keep full nanosecond precision, and their axis is labelled with dates in the time zone and date time format from your workspace settings, including any format rule for the column. The labels show more fractional seconds when you zoom in far enough to need them.
@@ -533,6 +533,28 @@ star_field = gp.scatter3d(
     z_range=(-1, 1),
 )
 ```
+
+### Pie charts
+
+`gp.pie` shows each category's share of a total, like `dx.pie`. `names` is the column of each row's category, of any type, and `values` the column to sum per category; without `values`, rows are counted. Only positive totals are drawn.
+
+```python
+from deephaven import time_table
+import deephaven_plugin_gigaplot as gp
+
+trades = time_table("PT0.1s").update(
+    ["Exchange = ii % 3 == 0 ? `NYSE` : ii % 3 == 1 ? `Nasdaq` : `CBOE`", "Size = 100 * (1 + ii % 7)"]
+)
+
+volume_pie = gp.pie(trades, names="Exchange", values="Size", hole=0.5, text_info="label+percent")
+trades_pie = gp.pie(trades, names="Exchange", title="Trades by exchange")
+```
+
+Values are summed per category on the server, so the table can have any number of rows, and only the slices are sent to the browser. A ticking table updates the pie live: each category keeps its color as its slice grows, shrinks, and changes place, and new categories take the next color. `max_slices`, 100 by default, keeps only the largest categories, and totals the rest in one more slice labelled `other_label`, `"Other"` by default; pass `None` to draw every category.
+
+Slices are ordered from largest to smallest, as in `dx.pie`; pass `sort=False` to keep the order categories first appear in. `direction` (`"clockwise"` or `"counterclockwise"`) and `rotation`, in degrees from 12 o'clock, place them. `hole` cuts out the middle for a donut, and `opacity` fades the slices. `text_info` picks what is written on slices with room for it: `"label"`, `"value"`, and `"percent"`, joined with `+` as in plotly, or `"none"`. `color_discrete_sequence` and `color_discrete_map` color slices in turn and by category, and `labels` renames the values column in tooltips. Hovering a slice outlines it and lists its value and share. The legend is beside the pie by default; pass `legend_position="overlay"` to list it across the top.
+
+See [examples/pie_trades.py](examples/pie_trades.py) for live pies, and a pie of a million rows over ten thousand symbols.
 
 ### Market hours and other scales
 

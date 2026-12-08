@@ -4,11 +4,7 @@ import { formatValue } from '../scale/ticks';
 import type { PlotTheme } from '../theme/PlotTheme';
 import type { PlotArea } from './AxisPainter';
 import type { Plot3DHoverPoint } from './hover3d';
-
-/** Text rows in the tooltip box are this many times the font size apart. */
-const TOOLTIP_LINE_HEIGHT = 1.5;
-/** Space between a swatch and its series name, in pixels. */
-const SWATCH_GAP = 4;
+import { paintTooltipBox } from './tooltipBox';
 
 export interface Hover3DPaintInput {
   width: number;
@@ -102,66 +98,15 @@ export class Hover3DPainter {
       ],
     ];
 
-    const font = `${theme.fontSize}px ${theme.fontFamily}`;
-    const headerFont = `bold ${font}`;
-    const padding = theme.tooltipPadding;
-    const lineHeight = Math.round(theme.fontSize * TOOLTIP_LINE_HEIGHT);
-    const swatchSize = theme.legendSwatchSize;
-
-    context.font = headerFont;
-    const headerWidth =
-      swatchSize + SWATCH_GAP + context.measureText(hover.name).width;
-    context.font = font;
-    let nameWidth = 0;
-    let valueWidth = 0;
-    rows.forEach(([name, value]) => {
-      nameWidth = Math.max(nameWidth, context.measureText(name).width);
-      valueWidth = Math.max(valueWidth, context.measureText(value).width);
-    });
-    const rowWidth = nameWidth + theme.legendItemGap + valueWidth;
-    const boxWidth = Math.ceil(Math.max(headerWidth, rowWidth) + padding * 2);
-    const boxHeight = lineHeight * (rows.length + 1) + padding * 2;
-
-    let left = x + theme.tooltipOffset;
-    if (left + boxWidth > width) {
-      left = x - theme.tooltipOffset - boxWidth;
-    }
-    left = Math.round(Math.max(0, left));
-    const top = Math.round(
-      Math.min(Math.max(0, y - boxHeight / 2), height - boxHeight)
-    );
-
-    context.fillStyle = theme.tooltipBackgroundColor;
-    context.fillRect(left, top, boxWidth, boxHeight);
-    context.strokeStyle = theme.tooltipBorderColor;
-    context.lineWidth = 1;
-    context.strokeRect(left + 0.5, top + 0.5, boxWidth - 1, boxHeight - 1);
-
-    context.textBaseline = 'middle';
-    context.textAlign = 'left';
-    const headerY = top + padding + lineHeight / 2;
-    context.fillStyle = hover.color;
-    context.fillRect(
-      left + padding,
-      headerY - swatchSize / 2,
-      swatchSize,
-      swatchSize
-    );
-    context.fillStyle = theme.tooltipTextColor;
-    context.font = headerFont;
-    context.fillText(
-      hover.name,
-      left + padding + swatchSize + SWATCH_GAP,
-      headerY
-    );
-
-    context.font = font;
-    rows.forEach(([name, value], i) => {
-      const rowY = top + padding + lineHeight * (i + 1.5);
-      context.textAlign = 'left';
-      context.fillText(name, left + padding, rowY);
-      context.textAlign = 'right';
-      context.fillText(value, left + boxWidth - padding, rowY);
+    paintTooltipBox(context, {
+      width,
+      height,
+      x,
+      y,
+      theme,
+      title: hover.name,
+      color: hover.color,
+      rows,
     });
   }
 }

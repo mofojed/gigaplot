@@ -106,6 +106,24 @@ it.each(["scatter-3d", "line-3d", "lorenz-3d", "ripple-3d", "star-field"])(
   },
 );
 
+it.each(["pie", "pie-live"])(
+  "draws the %s example as a pie",
+  async (exampleId) => {
+    const { container } = render(<App />);
+    fireEvent.click(screen.getByTestId(`example-${exampleId}`));
+
+    await waitFor(() =>
+      expect(
+        container.querySelector(".plot-demo-plot[data-dh-plot-status=ready]"),
+      ).not.toBeNull(),
+    );
+    expect(screen.getByTestId("active-renderer").textContent).toBe("canvas");
+    expect(screen.queryByTestId("plot-error")).toBeNull();
+    // Tooltip parts only apply to 2D plots
+    expect(screen.queryByTestId("tooltip-guides")).toBeNull();
+  },
+);
+
 it.each(["market-hours", "log-scale", "exp-scale"])(
   "stacks the two plots of the %s example with their titles",
   async (exampleId) => {

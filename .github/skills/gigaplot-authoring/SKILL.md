@@ -114,6 +114,16 @@ renderers in `defaultRenderer3DRegistry`, not by `PlotView`. A new one goes in
 `findHover3D`. The 2D renderers must not declare it, and vice versa, so a plot
 of the wrong kind fails with a clear "cannot draw" error.
 
+`pie` series are drawn by `PieView` (React `PiePlot`), not by any renderer:
+`PiePainter` draws them with Canvas 2D, since a pie is a few hundred arcs at
+most. No 2D or 3D renderer declares `pie`. A pie's data carries a `labels`
+string column, kept in step by every helper in `PlotTypes.ts` like the numeric
+ones, with values in `y`. Layout, hit testing, and text fitting are pure
+functions in `view/pieLayout.ts`; test them there. `PieView` gives each label
+the next colorway color the first time it is drawn and keeps it, so a live
+pie's colors never follow slice order; keep that property. `StaticDataSource`
+never downsamples pies, and `PieDataSource.setSlices` sends a `replace`.
+
 ## Writing WGSL
 
 Shaders live in `renderers/webgpu/shaders.ts`. Every pipeline shares one

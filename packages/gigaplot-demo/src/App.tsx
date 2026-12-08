@@ -11,6 +11,7 @@ import {
   DEFAULT_TOOLTIP_OPTIONS,
   defaultRendererRegistry,
   Plot,
+  PiePlot,
   Plot3D,
   type PlotDataSource,
   type PlotLegendPosition,
@@ -182,8 +183,9 @@ export function App(): JSX.Element {
     { length: plotCount },
     (_unused, index) => getPlot3DOptions(example, index) != null,
   );
-  const hasPlot2D = plotsAre3D.some((is3D) => !is3D);
-  const hasPlot3D = plotsAre3D.some((is3D) => is3D);
+  const isPie = example.pie != null;
+  const hasPlot2D = !isPie && plotsAre3D.some((is3D) => !is3D);
+  const hasPlot3D = !isPie && plotsAre3D.some((is3D) => is3D);
 
   const sources = useMemo<PlotDataSource[]>(
     () =>
@@ -277,6 +279,24 @@ export function App(): JSX.Element {
 
   const plots = sources.map((source, index) => {
     const plot3d = getPlot3DOptions(example, index);
+    if (example.pie != null) {
+      return (
+        <PiePlot
+          // eslint-disable-next-line react/no-array-index-key
+          key={`${exampleId}-${rendererChoice}-${index}`}
+          className="plot-demo-plot"
+          source={source}
+          theme={example.theme}
+          // eslint-disable-next-line react/jsx-props-no-spreading
+          {...example.pie}
+          tooltip={tooltip.box || tooltip.markers}
+          legendPosition={legendPosition}
+          onRendererChanged={setActiveRenderer}
+          onFrame={() => handleFrame(index)}
+          onError={handleError}
+        />
+      );
+    }
     return plot3d != null ? (
       <Plot3D
         // eslint-disable-next-line react/no-array-index-key
@@ -550,6 +570,7 @@ export function App(): JSX.Element {
             (hasPlot2D
               ? "Drag 3D plots to rotate them."
               : "Drag to rotate, scroll to zoom, double click to reset.")}
+          {isPie && "Hover a slice for its value and share."}
         </p>
       </aside>
 

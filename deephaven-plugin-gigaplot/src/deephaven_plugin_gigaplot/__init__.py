@@ -11,6 +11,8 @@ from .gigaplot import (
     GradientStop,
     LegendPosition,
     LinearGradient,
+    PieDirection,
+    PieTextPart,
     Plot,
     PointScaling,
     Projection,
@@ -26,6 +28,7 @@ from .gigaplot import (
     line3d,
     linear_gradient,
     ohlc,
+    pie,
     scatter,
     scatter3d,
 )
