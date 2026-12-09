@@ -4,6 +4,9 @@ A GPU accelerated plotting library, and a [Deephaven](https://deephaven.io)
 plugin that uses it to plot live, ticking tables with tens of millions of
 rows.
 
+**[Try the live demo](https://mofojed.github.io/gigaplot/)**, no install or
+server needed.
+
 > [!WARNING]
 > gigaplot is experimental. It is not published yet, and its APIs, Python
 > functions, and rendering may change without notice.
