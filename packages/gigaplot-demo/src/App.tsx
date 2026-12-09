@@ -12,6 +12,7 @@ import {
   defaultRendererRegistry,
   Plot,
   PiePlot,
+  SankeyPlot,
   Plot3D,
   type PlotDataSource,
   type PlotLegendPosition,
@@ -184,8 +185,9 @@ export function App(): JSX.Element {
     (_unused, index) => getPlot3DOptions(example, index) != null,
   );
   const isPie = example.pie != null;
-  const hasPlot2D = !isPie && plotsAre3D.some((is3D) => !is3D);
-  const hasPlot3D = !isPie && plotsAre3D.some((is3D) => is3D);
+  const isSankey = example.sankey != null;
+  const hasPlot2D = !isPie && !isSankey && plotsAre3D.some((is3D) => !is3D);
+  const hasPlot3D = !isPie && !isSankey && plotsAre3D.some((is3D) => is3D);
 
   const sources = useMemo<PlotDataSource[]>(
     () =>
@@ -291,6 +293,23 @@ export function App(): JSX.Element {
           {...example.pie}
           tooltip={tooltip.box || tooltip.markers}
           legendPosition={legendPosition}
+          onRendererChanged={setActiveRenderer}
+          onFrame={() => handleFrame(index)}
+          onError={handleError}
+        />
+      );
+    }
+    if (example.sankey != null) {
+      return (
+        <SankeyPlot
+          // eslint-disable-next-line react/no-array-index-key
+          key={`${exampleId}-${rendererChoice}-${index}`}
+          className="plot-demo-plot"
+          source={source}
+          theme={example.theme}
+          // eslint-disable-next-line react/jsx-props-no-spreading
+          {...example.sankey}
+          tooltip={tooltip.box || tooltip.markers}
           onRendererChanged={setActiveRenderer}
           onFrame={() => handleFrame(index)}
           onError={handleError}
@@ -571,6 +590,7 @@ export function App(): JSX.Element {
               ? "Drag 3D plots to rotate them."
               : "Drag to rotate, scroll to zoom, double click to reset.")}
           {isPie && "Hover a slice for its value and share."}
+          {isSankey && "Hover a node or a link for its values."}
         </p>
       </aside>
 

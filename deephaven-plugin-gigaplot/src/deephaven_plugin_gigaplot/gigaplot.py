@@ -36,6 +36,7 @@ __all__ = [
     "PieTextPart",
     "Plot",
     "PointScaling",
+    "SankeyNodeAlign",
     "TooltipPart",
     "Wheel",
     "area",
@@ -50,6 +51,7 @@ __all__ = [
     "linear_gradient",
     "ohlc",
     "pie",
+    "sankey",
     "scatter",
     "scatter3d",
 ]
@@ -66,6 +68,7 @@ SeriesType = Literal[
     "gantt",
     "choropleth",
     "pie",
+    "sankey",
     "scatter3d",
     "line3d",
 ]
@@ -94,6 +97,17 @@ PieTextPart = Literal["label", "value", "percent"]
 """A part of the text written on each slice of a pie."""
 
 _PIE_TEXT_PARTS = ("label", "value", "percent")
+
+# Must match SANKEY_SOURCE_COLUMN, SANKEY_TARGET_COLUMN, and
+# SANKEY_VALUE_COLUMN in SankeyTableSource.ts
+_SANKEY_SOURCE = "__GigaplotSource"
+_SANKEY_TARGET = "__GigaplotTarget"
+_SANKEY_VALUE = "__GigaplotValue"
+
+SankeyNodeAlign = Literal["justify", "left", "right", "center"]
+"""Which column each node of a Sankey diagram goes in."""
+
+_SANKEY_NODE_ALIGNS = ("justify", "left", "right", "center")
 
 Projection = Literal["mercator", "equirectangular"]
 """
@@ -2465,5 +2479,201 @@ def pie(
             ),
             "tooltip": tooltip,
             "legend_position": legend_position,
+        },
+    )
+
+
+def _sankey_links(
+    table: Table,
+    source: str,
+    target: str,
+    value: str | None,
+    max_links: int | None,
+) -> Table:
+    """
+    A Sankey diagram's links: the total of ``value``, or the count of rows,
+    per pair of ``source`` and ``target``, both named as text, leaving out
+    totals that are not positive and links from a node to itself. With
+    ``max_links``, only the largest are kept, in the order their pairs
+    first appear, so links do not move as their ranks change. Every step
+    follows a ticking table.
+    """
+    if value is None:
+        totals = table.count_by(_SANKEY_VALUE, by=[source, target])
+    else:
+        totals = table.agg_by(
+            [agg.sum_(f"{_SANKEY_VALUE} = {value}")], by=[source, target]
+        )
+    links = (
+        totals.where(f"!isNull({_SANKEY_VALUE}) && {_SANKEY_VALUE} > 0")
+        .update_view(
+            [
+                f"{_SANKEY_SOURCE} = isNull({source}) ? `null` : String.valueOf({source})",
+                f"{_SANKEY_TARGET} = isNull({target}) ? `null` : String.valueOf({target})",
+            ]
+        )
+        .where(f"!{_SANKEY_SOURCE}.equals({_SANKEY_TARGET})")
+        .view([_SANKEY_SOURCE, _SANKEY_TARGET, _SANKEY_VALUE])
+    )
+    if max_links is None:
+        return links
+    largest = links.sort_descending(_SANKEY_VALUE).head(max_links)
+    return links.where_in(largest, cols=[_SANKEY_SOURCE, _SANKEY_TARGET])
+
+
+@ui.component
+def _sankey(
+    table: Table,
+    source: str,
+    target: str,
+    value: str | None,
+    max_links: int | None,
+    props: dict[str, Any],
+) -> ui.BaseElement:
+    # Summed once per input, so rendering the diagram again does not aggregate again
+    links = ui.use_memo(
+        lambda: _sankey_links(table, source, target, value, max_links),
+        [table, source, target, value, max_links],
+    )
+    # The name must match the key in the mapping in GigaplotPlugin.ts
+    return ui.BaseElement(
+        "deephaven_plugin_gigaplot.gigaplot", type="sankey", table=links, **props
+    )
+
+
+def _pixels(name: str, number: float | None, minimum: float) -> float | None:
+    """``number`` as a float of at least ``minimum``, or None if it is None."""
+    if number is None:
+        return None
+    if isinstance(number, bool) or not isinstance(number, (int, float)):
+        raise ValueError(f"{name} must be a number, got {number!r}")
+    if not number >= minimum:
+        raise ValueError(f"{name} must be at least {minimum}, got {number!r}")
+    return float(number)
+
+
+def sankey(
+    table: Table,
+    source: str,
+    target: str,
+    value: str | None = None,
+    title: str | None = None,
+    labels: Mapping[str, str] | None = None,
+    color_discrete_sequence: Sequence[str] | None = None,
+    color_discrete_map: Mapping[str, str] | None = None,
+    node_align: SankeyNodeAlign = "justify",
+    node_width: float | None = None,
+    node_padding: float | None = None,
+    link_opacity: float | None = None,
+    max_links: int | None = 1000,
+    tooltip: bool = True,
+) -> ui.BaseElement:
+    """
+    Plot flows between categories as a Sankey diagram: a node per category,
+    and a band per pair of categories, from each ``source`` to its
+    ``target``, as wide as the flow between them. Values are summed per pair
+    on the server, so the table can have any number of rows, and a ticking
+    table updates the diagram live, each node keeping its color as it grows,
+    shrinks, and moves. Hovering a node lists what flows in and out of it,
+    and hovering a link lists its flow.
+
+    Flows chain through nodes that are both a target and a source, so a
+    table of steps, such as budget to department and department to project,
+    draws as columns left to right. Links that would close a loop are left
+    out, as a diagram that flows one way cannot draw them.
+
+    Examples:
+        Energy from each source to each use::
+
+            sankey(energy, source="From", target="To", value="TWh")
+
+        The number of orders from each channel to each venue::
+
+            sankey(orders, source="Channel", target="Venue")
+
+    Args:
+        table: The table to plot, in any order. Rows sharing a ``source`` and
+            ``target`` are one link.
+        source: The column of the category each row flows from. Any type;
+            nodes are named with its values as text, so a value in both
+            ``source`` and ``target`` is the same node.
+        target: The column of the category each row flows to.
+        value: The column of the values to sum per link. Defaults to
+            counting the rows of each pair. Only positive totals are drawn,
+            and rows flowing from a category to itself are left out.
+        title: Optional title for the plot.
+        labels: Names for columns in place of their own, such as
+            ``{"TWh": "Energy"}``, which tooltips list link values under.
+        color_discrete_sequence: Colors for the nodes in turn, in place of
+            the theme's. Links take the color of the node they flow from.
+        color_discrete_map: Colors of nodes by category, as CSS colors.
+            Others take the colors in turn.
+        node_align: Which column each node goes in: "justify", the default,
+            puts nodes nothing flows out of in the last column, "left" puts
+            each as far left as what flows into it allows, "right" as far
+            right as what flows out of it allows, and "center" as "left",
+            but nodes nothing flows into sit just before their first target.
+        node_width: Width of each node in pixels. Defaults to 20.
+        node_padding: Space between the nodes of a column in pixels,
+            less where they would not fit. Defaults to 20.
+        link_opacity: Opacity of the links, from 0, transparent, to 1.
+            Defaults to 0.4, so links crossing show through.
+        max_links: The most links to draw, the largest, so a table of many
+            pairs only sends what can be seen. Pass None to draw every link.
+        tooltip: Highlight the node or link under the cursor and list its
+            values.
+
+    Returns:
+        The plot element.
+    """
+    columns = {"source": source, "target": target, "value": value}
+    for name, column in columns.items():
+        if column is None and name == "value":
+            continue
+        if not isinstance(column, str) or not column:
+            raise ValueError(f"{name} must be a column name, got {column!r}")
+        if column not in table.definition:
+            raise ValueError(f"Column {column!r} is not in the table")
+    if source == target:
+        raise ValueError("source and target must be different columns")
+    if value in (source, target):
+        raise ValueError("value must be a column other than source and target")
+    if node_align not in _SANKEY_NODE_ALIGNS:
+        raise ValueError(
+            f"node_align must be one of {list(_SANKEY_NODE_ALIGNS)}, got {node_align!r}"
+        )
+    if link_opacity is not None and not 0 <= float(link_opacity) <= 1:
+        raise ValueError(f"link_opacity must be from 0 to 1, got {link_opacity!r}")
+    if max_links is not None and (
+        isinstance(max_links, bool) or not isinstance(max_links, int) or max_links < 1
+    ):
+        raise ValueError(f"max_links must be a positive int or None, got {max_links!r}")
+    if not isinstance(tooltip, bool):
+        raise ValueError(f"tooltip must be a bool for a sankey, got {tooltip!r}")
+    value_label = "count" if value is None else value
+    return _sankey(
+        table,
+        source,
+        target,
+        value,
+        max_links,
+        {
+            "title": title,
+            "value_label": (labels or {}).get(value_label, value_label),
+            "node_align": node_align,
+            "node_width": _pixels("node_width", node_width, 1),
+            "node_padding": _pixels("node_padding", node_padding, 0),
+            "link_opacity": None if link_opacity is None else float(link_opacity),
+            "colorway": (
+                [str(color) for color in color_discrete_sequence]
+                if color_discrete_sequence
+                else None
+            ),
+            "color_map": (
+                {str(key): str(value) for key, value in color_discrete_map.items()}
+                if color_discrete_map
+                else None
+            ),
+            "tooltip": tooltip,
         },
     )

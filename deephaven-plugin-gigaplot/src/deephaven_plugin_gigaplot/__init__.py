@@ -15,6 +15,7 @@ from .gigaplot import (
     PieTextPart,
     Plot,
     PointScaling,
+    SankeyNodeAlign,
     Projection,
     TooltipPart,
     Wheel,
@@ -29,6 +30,7 @@ from .gigaplot import (
     linear_gradient,
     ohlc,
     pie,
+    sankey,
     scatter,
     scatter3d,
 )

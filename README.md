@@ -13,7 +13,7 @@ rows.
 gigaplot draws with WebGPU, and falls back to Canvas 2D where WebGPU is not
 available. Sources and renderers can be swapped, and the library does not depend
 on Deephaven. It supports scatter, line, area, OHLC, candlestick, gantt, and
-choropleth plots in 2D, scatter and line plots in 3D, and pie charts. 2D axes can use log, exponential, power,
+choropleth plots in 2D, scatter and line plots in 3D, pie charts, and Sankey diagrams. 2D axes can use log, exponential, power,
 Mercator, or business calendar scales, and plots can be layered, with a second y axis on
 the right or a second x axis along the top.
 
@@ -229,6 +229,40 @@ gp.pie(trades, names="Exchange", values="Size", hole=0.5)
 ```
 
 See the [plugin's pie examples](deephaven-plugin-gigaplot/README.md#pie-charts).
+
+### Sankey diagrams
+
+Sankey diagrams show flows between categories, with a node per category and a
+band per link, as wide as its flow. Links chain through nodes that are both a
+target and a source, so steps draw as columns left to right. In Deephaven,
+values are summed per link on the server, so a table of any size sends one row
+per link. A ticking table redraws the diagram live, and each node keeps its
+color as it grows, shrinks, and moves.
+
+```ts
+import { SankeyDataSource, SankeyPlot } from "gigaplot";
+
+const source = new SankeyDataSource([
+  {
+    id: "energy",
+    name: "TWh",
+    sources: ["Gas", "Gas", "Electricity"],
+    targets: ["Electricity", "Heating", "Homes"],
+    values: [160, 210, 135],
+  },
+]);
+
+<SankeyPlot source={source} nodeAlign="justify" />;
+
+// Lays the diagram out again, each node in the same color
+source.setLinks("energy", ["Gas", "Wind"], ["Electricity", "Electricity"], [150, 90]);
+```
+
+```python
+gp.sankey(steps, source="From", target="To", value="Shares")
+```
+
+See the [plugin's Sankey examples](deephaven-plugin-gigaplot/README.md#sankey-diagrams).
 
 ## Gallery
 

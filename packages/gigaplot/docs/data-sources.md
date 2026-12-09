@@ -98,6 +98,14 @@ relies on deltas, so a live pie usually sends a `replace` of every slice when
 anything changes, which is cheap for the few hundred rows a pie can show.
 Every helper keeps `labels` in step through appends, updates, and trims.
 
+`sankey` series have a row per link: `labels` names the node it flows from,
+`targets` the node it flows to, and `y` its value, with `x` its row. Build
+them with `sankeySeriesData(sources, targets, values)`. Rows sharing both ends
+are one link, and only positive values are drawn. A Sankey plot asks once
+for every row, as a pie does, then relies on deltas, and lays the whole
+diagram out again on every change. Every helper keeps `targets` in step with
+`labels`.
+
 Requests carry an `AbortSignal` that fires when a newer viewport supersedes
 them. Honour it for anything expensive.
 
@@ -195,6 +203,9 @@ each area's base is exactly the top of the one below.
   a map of live readings: `setValues` updates values in place with an `update`
   delta and follows the value range, and `setGeometry` replaces the regions.
   Its shape has an `aspectRatio` of 1, as a map is drawn.
+- **`SankeyDataSource`** — `sankey` series whose links change, such as the
+  totals of a live table: `setLinks` replaces a diagram's links with a
+  `replace` delta.
 - **`PieDataSource`** — `pie` series whose slices change, such as the totals
   of a live table: `setSlices` replaces a pie's labels and values with a
   `replace` delta.

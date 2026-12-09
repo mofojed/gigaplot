@@ -6,7 +6,8 @@ data sources that are not tied to Deephaven.
 WebGPU is the primary renderer. A Canvas 2D renderer ships as the fallback for
 platforms where WebGPU is unavailable. Scatter, line, area, OHLC,
 candlestick, gantt, and choropleth series are supported in 2D, scatter and
-line series in 3D, and pie series in pie charts. 2D
+line series in 3D, pie series in pie charts, and sankey series in Sankey
+diagrams. 2D
 axes can be logarithmic, exponential, a power, or Mercator, or skip ranges such
 as the nights and weekends of a business calendar.
 
@@ -161,6 +162,46 @@ picks what is written on slices with room for it: `label`, `value`, and
 `percent`. Hovering a slice outlines it and lists its value and share. Pies
 are never downsampled, and are drawn with Canvas 2D, as a pie is at most a
 few hundred arcs. `PieView` is the framework free equivalent of `PlotView`.
+
+### Sankey diagrams
+
+`SankeyPlot` draws `sankey` series, a link per row: `labels` names the node it
+flows from, `targets` the node it flows to, and `y` its value. Rows sharing
+both ends are one link. Each series is a diagram of its own, side by side.
+`SankeyDataSource` serves them, and `setLinks` replaces a diagram's links,
+such as the totals of a live table:
+
+```tsx
+import { SankeyDataSource, SankeyPlot } from "gigaplot";
+
+const source = new SankeyDataSource([
+  {
+    id: "orders",
+    name: "Orders",
+    sources: ["Web", "Mobile", "NYSE", "Nasdaq"],
+    targets: ["NYSE", "Nasdaq", "Filled", "Filled"],
+    values: [120, 140, 110, 130],
+    style: { nodeColors: { Filled: "#9bdb6c" } },
+  },
+]);
+
+<SankeyPlot source={source} nodeAlign="left" />;
+
+// Each node keeps its color as the diagram is laid out again
+source.setLinks("orders", ["Web", "NYSE"], ["NYSE", "Filled"], [90, 80]);
+```
+
+Nodes are placed in columns along the longest path to them, each as tall as
+the larger of its flows in and out, and ordered to keep links level, much as
+d3-sankey does. While a live diagram's links stay the same and only their
+values change, nodes keep their order, so they do not jump about as it ticks.
+`nodeAlign` picks the column of nodes at the ends: `justify`,
+the default, `left`, `right`, or `center`. Links take the color of the node
+they flow from, and links that would close a loop are left out. Hovering a
+node brings out every link through it and lists its flows in and out, and
+hovering a link lists its value. Node width and padding and link opacity are
+theme fields. Like pies, Sankey diagrams are never downsampled and are drawn
+with Canvas 2D; `SankeyView` is the framework free equivalent of `PlotView`.
 
 ### Scales
 

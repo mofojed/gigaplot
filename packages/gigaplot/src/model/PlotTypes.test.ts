@@ -9,6 +9,7 @@ import {
   ohlcSeriesDataFromArrays,
   padBounds,
   pieSeriesData,
+  sankeySeriesData,
   seriesDataFromArrays,
   trimSeriesData,
   unionBounds,
@@ -207,5 +208,17 @@ describe('pie series data', () => {
     const copy = copySeriesData(data);
     expect(copy.labels).toEqual(['b', 'c', 'd', 'e']);
     expect(Array.from(copy.y.subarray(0, copy.length))).toEqual([2, 3, 4, 5]);
+  });
+});
+
+describe('sankey series data', () => {
+  it('keeps both ends of each link in step through appends, trims, and copies', () => {
+    const data = sankeySeriesData(['a', 'b'], ['x', 'y'], [1, 2]);
+    appendSeriesData(data, sankeySeriesData(['c', 'd'], ['z', 'w'], [3, 4]));
+    trimSeriesData(data, 1);
+    const copy = copySeriesData(data);
+    expect(copy.labels).toEqual(['b', 'c', 'd']);
+    expect(copy.targets).toEqual(['y', 'z', 'w']);
+    expect(Array.from(copy.y.subarray(0, copy.length))).toEqual([2, 3, 4]);
   });
 });

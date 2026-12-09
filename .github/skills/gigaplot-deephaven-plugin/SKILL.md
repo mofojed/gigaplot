@@ -114,6 +114,17 @@ a cold page. Any fix in this area must hold for every order.
   `PieGigaplotView` for `type="pie"`, whose `PieTableSource` subscribes to
   the whole slices table and replaces the slices on every update; it holds
   requests until the first update, so the plot shows it is loading.
+- `sankey` is a `@ui.component`, `_sankey`, like `_pie`. `_sankey_links`
+  sums `value` (or counts rows) per `source` and `target` on the server,
+  drops totals that are not positive, names both ends as text with
+  `String.valueOf`, drops links from a node to itself, and keeps the
+  `max_links` largest with `where_in`, so links keep the order they first
+  appear in rather than their rank. The columns must match
+  `SANKEY_SOURCE_COLUMN`, `SANKEY_TARGET_COLUMN`, and `SANKEY_VALUE_COLUMN`
+  in `SankeyTableSource.ts`. `GigaplotView` renders `SankeyGigaplotView`
+  for `type="sankey"`, whose `SankeyTableSource` replaces the links on every
+  update. `node_width`, `node_padding`, and `link_opacity` reach the view as
+  theme overrides.
 - `scatter3d` and `line3d` render no component: `_plot_3d` returns the
   element directly with the whole table, no `bounds`, and no
   `on_viewport_change`, since 3D data is never downsampled. They send `z`

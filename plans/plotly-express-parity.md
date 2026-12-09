@@ -19,12 +19,13 @@ November 2026.
 | `gantt`         | `dx.timeline`    |
 | `choropleth`    | `px.choropleth`  |
 | `pie`           | `dx.pie`         |
+| `sankey`        | `go.Sankey`      |
 | `scatter3d`     | `dx.scatter_3d`  |
 | `line3d`        | `dx.line_3d`     |
 
 Other dx plot types (bar, histogram, box, the other maps, and so on) are
 out of scope here. `choropleth` follows plotly express's `px.choropleth`, since
-dx has none.
+dx has none, and `sankey` follows plotly's `go.Sankey`, since neither has one.
 
 **Status** is **Missing** when there is no equivalent, and **Partial** when
 something close exists.
@@ -162,6 +163,27 @@ keeping its color, and also takes plotly's `textinfo` as `text_info`, `sort`,
 | Text outside slices too small for it, as plotly does by default          | Library |
 | Pulling slices out, with `pull` through `unsafe_update_figure`           | Library |
 | Events and an interactive legend, as in section 1                        | Library |
+
+### sankey
+
+Neither dx nor plotly express has a Sankey diagram, so `gp.sankey` follows
+plotly's `go.Sankey`, taking a table of links rather than node indexes:
+`source`, `target`, and `value` columns, with rows counted when `value` is
+not given. Node `thickness` and `pad` are `node_width` and `node_padding`,
+node colors come from `color_discrete_sequence` and `color_discrete_map` as
+in dx, and links take their source's color. Values are summed per link on
+the server, keeping the largest `max_links`, and ticking tables are
+followed with each node keeping its color.
+
+| go.Sankey feature                                                         | Work in |
+| ------------------------------------------------------------------------- | ------- |
+| `orientation="v"`, flowing top to bottom                                  | Library |
+| Loops, which go.Sankey draws as links curving back                        | Library |
+| `arrangement`: dragging nodes, and `snap`, `perpendicular`, and `fixed`   | Library |
+| Link colors of their own, by a column, or by target, or a gradient        | Both    |
+| Node positions given by `x` and `y`                                       | Both    |
+| `valueformat` and `valuesuffix`, and more columns in hover                | Both    |
+| Events, as in section 1                                                   | Library |
 
 ### scatter3d
 

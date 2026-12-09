@@ -124,6 +124,18 @@ the next colorway color the first time it is drawn and keeps it, so a live
 pie's colors never follow slice order; keep that property. `StaticDataSource`
 never downsamples pies, and `PieDataSource.setSlices` sends a `replace`.
 
+`sankey` series are drawn by `SankeyView` (React `SankeyPlot`) the same way,
+with Canvas 2D and no renderer. Their data carries `labels` (the node each
+link flows from) and `targets` (the node it flows to) string columns, kept in
+step by every helper, with values in `y`. Layout and hit testing are pure
+functions in `view/sankeyLayout.ts`; test them there. Nodes keep their first
+colorway color as pie labels do, and `SankeyView` passes each series' last
+layout as `previous`, which keeps nodes in order while only values change;
+keep both properties, or live diagrams flicker. `PieView` and `SankeyView` both extend
+`CanvasChartView`, which owns the canvases, theme, sizing, frames, data
+requests, deltas, and the cursor; put lifecycle fixes there, not in a
+subclass.
+
 ## Writing WGSL
 
 Shaders live in `renderers/webgpu/shaders.ts`. Every pipeline shares one

@@ -22,6 +22,7 @@ export type PlotSeriesType =
   | 'gantt'
   | 'choropleth'
   | 'pie'
+  | 'sankey'
   | 'scatter3d'
   | 'line3d';
 
@@ -71,6 +72,15 @@ export function isChoroplethSeriesType(type: PlotSeriesType): boolean {
  */
 export function isPieSeriesType(type: PlotSeriesType): boolean {
   return type === 'pie';
+}
+
+/**
+ * True for series drawn as a Sankey diagram: flows between named nodes,
+ * each as a band as wide as its value. Drawn by `SankeyView`, not by a 2D or
+ * 3D plot.
+ */
+export function isSankeySeriesType(type: PlotSeriesType): boolean {
+  return type === 'sankey';
 }
 
 /** Half the height of a row of a `gantt` series, in y units: rows are 1 apart. */
@@ -130,6 +140,10 @@ export interface PixelSize {
  *
  * `pie` series carry `labels`, the name of each slice, with `y` its value
  * and `x` its row. Rows sharing a label are one slice.
+ *
+ * `sankey` series have a row per link: `labels` names the node it flows
+ * from, `targets` the node it flows to, and `y` its value, with `x` its row.
+ * Rows sharing both ends are one link.
  */
 export interface SeriesData {
   x: Float64Array;
@@ -143,6 +157,7 @@ export interface SeriesData {
   value?: Float64Array;
   geometry?: RegionGeometry;
   labels?: string[];
+  targets?: string[];
   length: number;
 }
 
@@ -171,6 +186,20 @@ export type PieSeriesData = SeriesData & { labels: string[] };
 /** True if `data` carries a label per row, as a `pie` does. */
 export function isPieSeriesData(data: SeriesData): data is PieSeriesData {
   return data.labels != null;
+}
+
+/**
+ * {@link SeriesData} of a `sankey` series' links: `labels` the node each
+ * flows from and `targets` the node it flows to.
+ */
+export type SankeySeriesData = SeriesData & {
+  labels: string[];
+  targets: string[];
+};
+
+/** True if `data` carries both ends of a link per row, as a `sankey` does. */
+export function isSankeySeriesData(data: SeriesData): data is SankeySeriesData {
+  return data.labels != null && data.targets != null;
 }
 
 /** True if `data` carries regions and their values, as a `choropleth` does. */
@@ -296,6 +325,12 @@ export interface SeriesStyle {
    * theme's colorway in turn.
    */
   sliceColors?: Readonly<Record<string, string>>;
+  /**
+   * Colors of a `sankey` series' nodes, by name. Other nodes take the
+   * theme's colorway in turn. Links take the color of the node they flow
+   * from.
+   */
+  nodeColors?: Readonly<Record<string, string>>;
 }
 
 /** Describes a single series without providing any of its data. */
@@ -551,6 +586,9 @@ export function createSeriesDataLike(
   if (data.labels != null) {
     created.labels = new Array<string>(capacity).fill('');
   }
+  if (data.targets != null) {
+    created.targets = new Array<string>(capacity).fill('');
+  }
   return created;
 }
 
@@ -583,6 +621,9 @@ export function copySeriesPoint(
   }
   if (target.labels != null) {
     target.labels[to] = source.labels?.[from] ?? '';
+  }
+  if (target.targets != null) {
+    target.targets[to] = source.targets?.[from] ?? '';
   }
 }
 /* eslint-enable no-param-reassign */
@@ -689,6 +730,31 @@ export function pieSeriesData(
 }
 
 /**
+ * Creates the data of a `sankey` series: a link per row, flowing from the
+ * node named in `sources` to the one in `targets`, as wide as its value.
+ * Rows sharing both ends are drawn as one link of their total.
+ */
+export function sankeySeriesData(
+  sources: readonly string[],
+  targets: readonly string[],
+  values: ArrayLike<number>
+): SankeySeriesData {
+  const length = Math.min(sources.length, targets.length, values.length);
+  const data: SankeySeriesData = {
+    x: new Float64Array(length),
+    y: new Float64Array(length),
+    labels: sources.slice(0, length),
+    targets: targets.slice(0, length),
+    length,
+  };
+  for (let i = 0; i < length; i += 1) {
+    data.x[i] = i;
+    data.y[i] = values[i];
+  }
+  return data;
+}
+
+/**
  * Creates the data of a `choropleth` series: a row per region of `geometry`,
  * with the region's value from `values`, NaN where there is none, at a point
  * inside it.
@@ -763,6 +829,9 @@ export function copySeriesData(data: SeriesData): SeriesData {
   if (data.labels != null) {
     copy.labels = data.labels.slice(0, data.length);
   }
+  if (data.targets != null) {
+    copy.targets = data.targets.slice(0, data.length);
+  }
   copy.length = data.length;
   return copy;
 }
@@ -816,6 +885,11 @@ export function ensureSeriesCapacity(
     data.labels.length = nextCapacity;
     data.labels.fill('', length);
   }
+  if (data.targets != null) {
+    const { length } = data.targets;
+    data.targets.length = nextCapacity;
+    data.targets.fill('', length);
+  }
   return data;
 }
 
@@ -856,6 +930,9 @@ export function trimSeriesData(data: SeriesData, count: number): SeriesData {
   }
   if (data.labels != null) {
     data.labels = data.labels.slice(removed);
+  }
+  if (data.targets != null) {
+    data.targets = data.targets.slice(removed);
   }
   data.length -= removed;
   return data;
@@ -899,6 +976,11 @@ export function appendSeriesData(
   if (target.labels != null) {
     for (let i = 0; i < count; i += 1) {
       target.labels[at + i] = source.labels?.[i] ?? '';
+    }
+  }
+  if (target.targets != null) {
+    for (let i = 0; i < count; i += 1) {
+      target.targets[at + i] = source.targets?.[i] ?? '';
     }
   }
   target.length += count;

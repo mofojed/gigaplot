@@ -1,6 +1,7 @@
 import {
   LayeredDataSource,
   PieDataSource,
+  SankeyDataSource,
   createBusinessCalendarScale,
   createExponentialScale,
   createLogScale,
@@ -17,6 +18,7 @@ import {
   seriesDataFromArrays,
   stackSeriesData,
   type PieOptions,
+  type SankeyOptions,
   type Plot3DCamera,
   type Plot3DPointScaling,
   type BusinessCalendarOptions,
@@ -43,6 +45,7 @@ import { spiralArm } from "./samplers";
 import { generateCluster3D, generateHelix, generateLorenz } from "./samplers3d";
 import { ClusterJobsSource } from "./sources/ClusterJobsSource";
 import { LivePieSource } from "./sources/LivePieSource";
+import { LiveSankeySource } from "./sources/LiveSankeySource";
 import { LorenzSource } from "./sources/LorenzSource";
 import { MarketDataSource } from "./sources/MarketDataSource";
 import { RollingScatterSource } from "./sources/RollingScatterSource";
@@ -86,6 +89,9 @@ export interface Plot3DExampleOptions {
 /** How a pie example is drawn. Its presence draws the example with `PiePlot`. */
 export type PieExampleOptions = PieOptions;
 
+/** How a Sankey example is drawn. Its presence draws the example with `SankeyPlot`. */
+export type SankeyExampleOptions = SankeyOptions;
+
 export interface PlotExample {
   id: string;
   name: string;
@@ -110,6 +116,8 @@ export interface PlotExample {
   plots3d?: (Plot3DExampleOptions | undefined)[];
   /** Draws the example as pies, with these options. */
   pie?: PieExampleOptions;
+  /** Draws the example as Sankey diagrams, with these options. */
+  sankey?: SankeyExampleOptions;
   /** Scales for each plot, by index, in place of its source's. */
   plotScales?: PlotScaleOverrides[];
   /** What the mouse wheel does in each plot. Defaults to zooming. */
@@ -170,6 +178,57 @@ const EXCHANGES = [
   { label: "LSE", value: 140, appearsAt: 20 },
   { label: "Xetra", value: 110, appearsAt: 40 },
   { label: "TSE", value: 200, appearsAt: 60 },
+];
+
+/** Energy flows of a made up country, in TWh, from sources through uses. */
+const ENERGY_FLOWS: [string, string, number][] = [
+  ["Coal", "Electricity", 92],
+  ["Natural gas", "Electricity", 160],
+  ["Natural gas", "Heating", 210],
+  ["Natural gas", "Industry", 95],
+  ["Nuclear", "Electricity", 120],
+  ["Wind", "Electricity", 85],
+  ["Solar", "Electricity", 32],
+  ["Hydro", "Electricity", 18],
+  ["Oil", "Transport", 340],
+  ["Oil", "Industry", 60],
+  ["Biofuels", "Transport", 22],
+  ["Electricity", "Homes", 135],
+  ["Electricity", "Industry", 120],
+  ["Electricity", "Offices", 92],
+  ["Electricity", "Transport", 12],
+  ["Electricity", "Losses", 148],
+  ["Heating", "Homes", 160],
+  ["Heating", "Offices", 50],
+  ["Transport", "Useful work", 95],
+  ["Transport", "Losses", 279],
+  ["Industry", "Useful work", 190],
+  ["Industry", "Losses", 85],
+];
+
+/** Orders flowing from channels through venues to how they end, and when each link opens, in ticks. */
+const ORDER_FLOWS = [
+  { source: "Web", target: "NYSE", value: 120 },
+  { source: "Web", target: "Nasdaq", value: 90 },
+  { source: "Mobile", target: "NYSE", value: 80 },
+  { source: "Mobile", target: "Nasdaq", value: 140 },
+  { source: "Mobile", target: "CBOE", value: 40 },
+  { source: "API", target: "Nasdaq", value: 160 },
+  { source: "API", target: "CBOE", value: 110 },
+  { source: "API", target: "IEX", value: 50 },
+  { source: "NYSE", target: "Filled", value: 160 },
+  { source: "NYSE", target: "Cancelled", value: 40 },
+  { source: "Nasdaq", target: "Filled", value: 300 },
+  { source: "Nasdaq", target: "Partial", value: 60 },
+  { source: "Nasdaq", target: "Cancelled", value: 30 },
+  { source: "CBOE", target: "Filled", value: 110 },
+  { source: "CBOE", target: "Cancelled", value: 40 },
+  { source: "IEX", target: "Filled", value: 35 },
+  { source: "IEX", target: "Partial", value: 15 },
+  { source: "Dark pool", target: "Filled", value: 70, appearsAt: 30 },
+  { source: "API", target: "Dark pool", value: 80, appearsAt: 30 },
+  { source: "Desk", target: "Dark pool", value: 60, appearsAt: 60 },
+  { source: "Desk", target: "NYSE", value: 50, appearsAt: 60 },
 ];
 
 /** Plots in the "many plots" example. 8x8 grid. */
@@ -1026,6 +1085,42 @@ export const examples: PlotExample[] = [
         seed: 7,
         intervalMs: 100,
         volatility: 0.08,
+      }),
+  },
+  {
+    id: "sankey",
+    name: "Sankey",
+    description:
+      "Energy flows of a made up country, in TWh, from sources through " +
+      "electricity and heating to their uses. Each band is as wide as its " +
+      "flow. Hover a node for what flows in and out, or a link for its flow.",
+    sankey: {},
+    createSource: () =>
+      new SankeyDataSource([
+        {
+          id: "energy",
+          name: "TWh",
+          sources: ENERGY_FLOWS.map(([source]) => source),
+          targets: ENERGY_FLOWS.map(([, target]) => target),
+          values: ENERGY_FLOWS.map(([, , value]) => value),
+        },
+      ]),
+  },
+  {
+    id: "sankey-live",
+    name: "Sankey (live)",
+    description:
+      "Orders flowing from channels through venues to fills and " +
+      "cancellations, ticking ten times a second. Bands change width as " +
+      "flows move, and a dark pool and a trading desk open as it runs; " +
+      "every node keeps its color throughout.",
+    autoStart: true,
+    sankey: {},
+    createSource: () =>
+      new LiveSankeySource("Orders", ORDER_FLOWS, {
+        seed: 11,
+        intervalMs: 100,
+        volatility: 0.06,
       }),
   },
   {

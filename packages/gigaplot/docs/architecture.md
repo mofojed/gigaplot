@@ -388,6 +388,47 @@ pie has no axes or viewport, so it shares the model, sources, theme, and
   `Plot` or `Plot3D` fails with a clear "cannot draw" error, and `PieView`
   refuses other series the same way.
 
+`PieView` and `SankeyView` share `CanvasChartView`, which owns the container,
+the canvases, the theme, sizing, frames, data requests and deltas, and the
+cursor, so each only lays out, paints, and hit tests its own data.
+
+## Sankey diagrams
+
+`sankey` series are drawn by `SankeyView`, with `SankeyPlot` as its React
+wrapper, a diagram per series side by side, each under its name when there
+are several. Like a pie, a Sankey diagram has no axes or viewport.
+
+- **Data.** A Sankey's `SeriesData` has a row per link: `labels` names the
+  node it flows from, `targets` the node it flows to, and `y` its value.
+  Every helper keeps both string columns in step.
+- **Layout.** `layoutSankey`, in `view/sankeyLayout.ts`, sums rows sharing
+  both ends, drops values that are not positive and links from a node to
+  itself, and leaves out links that close a loop, found by walking from
+  nodes in the order they appear. Nodes go in columns along the longest
+  path to them, aligned by `nodeAlign`, each as tall as the larger of its
+  flows in and out on one scale fitting the fullest column. Nodes are then
+  moved toward the height their links would run level at and pushed apart,
+  in a few passes each way, as d3-sankey does, and each node's links are
+  stacked in the order of the nodes at their other ends. It is a pure
+  function of the data, the area, and the `previous` layout, which
+  `SankeyView` passes for each series: while the links are the same ones,
+  only their values changing, nodes keep their order in each column rather
+  than being sorted again, so a live diagram's nodes do not jump about as it
+  ticks; when links come or go, nodes start from their old order and may
+  settle on another. Links are cubic curves with both control points
+  halfway across, so hit testing solves the curve for the cursor's x.
+- **Colors.** Each node takes the next color of the colorway the first time
+  it is drawn, and keeps it, as pie slices do. A series' `nodeColors` names
+  colors by node. Links take the color of the node they flow from, faded by
+  `sankeyLinkOpacity` so links crossing show through.
+- **Layers.** Two canvases: the data and hover. `SankeyPainter` draws links,
+  then nodes, then each node's name on the side toward the middle of its
+  diagram, skipping names that would overlap. `SankeyHoverPainter` brings
+  out the hovered link, or every link of the hovered node and outlines it,
+  and lists its values in the tooltip box.
+- **Rendering.** Canvas 2D, reporting `canvas`, as for pies. No 2D or 3D
+  renderer declares `sankey`.
+
 ## Scales
 
 Each axis has a [scale](scales.md), linear unless the shape or the plot's
@@ -450,8 +491,8 @@ change and hands the result to both `AxisPainter` and the renderer. See
 Interactive legends (toggling series), hover on
 plots under a CSS transform (the
 cursor is mapped through the bounding client rect), scales on 3D axes, series
-types beyond scatter, line, area, OHLC, candlestick, gantt, choropleth, and
-pie,
+types beyond scatter, line, area, OHLC, candlestick, gantt, choropleth, pie,
+and sankey,
 map projections beyond Mercator and equirectangular, which a y scale and an
 aspect ratio make, and 3D series types beyond scatter and line. The Deephaven backed data source lives in
 the [plugin](../../../deephaven-plugin-gigaplot), not in this package.

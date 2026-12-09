@@ -205,6 +205,8 @@ const EXAMPLES = [
   "choropleth-hex",
   "pie",
   "pie-live",
+  "sankey",
+  "sankey-live",
   "downsample",
   "streaming",
   "scatter-3d",
@@ -400,6 +402,21 @@ test("recolors a ticking choropleth in place", async ({ page }) => {
 
 test("redraws a live pie as it ticks", async ({ page }) => {
   await page.getByTestId("example-pie-live").click();
+  await expectReady(page);
+  await expectDrawn(page);
+  await expect(page.getByTestId("active-renderer")).toContainText("canvas");
+
+  const canvas = page.locator(DATA_CANVAS);
+  const before = await canvas.screenshot();
+  await expect
+    .poll(async () => (await canvas.screenshot()).equals(before))
+    .toBe(false);
+  await page.getByTestId("toggle-streaming").click();
+  await expect(page.getByTestId("plot-error")).toHaveCount(0);
+});
+
+test("redraws a live Sankey diagram as it ticks", async ({ page }) => {
+  await page.getByTestId("example-sankey-live").click();
   await expectReady(page);
   await expectDrawn(page);
   await expect(page.getByTestId("active-renderer")).toContainText("canvas");
@@ -670,6 +687,20 @@ test.describe("hover", () => {
 
     // Asia, the largest slice of the first pie, right of its center
     await hoverDataAt(page, 0.3, 0.5);
+    await expect.poll(() => getHoverInkFraction(page)).toBeGreaterThan(0.002);
+  });
+
+  test("only shows a Sankey tooltip over a node or link", async ({ page }) => {
+    await page.getByTestId("example-sankey").click();
+    await expectReady(page);
+    await expectDrawn(page);
+    // The padding around the diagram is empty
+    await hoverDataAt(page, 0.005, 0.005);
+    await page.waitForTimeout(200);
+    expect(await getHoverInkFraction(page)).toBe(0);
+
+    // Oil, the largest source, fills much of the left column
+    await hoverDataAt(page, 0.025, 0.5);
     await expect.poll(() => getHoverInkFraction(page)).toBeGreaterThan(0.002);
   });
 

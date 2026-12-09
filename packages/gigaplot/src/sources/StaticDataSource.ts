@@ -9,6 +9,7 @@ import {
   is3DSeriesType,
   isOhlcSeriesType,
   isPieSeriesType,
+  isSankeySeriesType,
   unionBounds,
   type AxisTickGenerator,
   type AxisValueFormatter,
@@ -61,8 +62,8 @@ export interface StaticDataSourceOptions {
    * Applied to every 2D series. Defaults to {@link ohlcDownsampler} for
    * `ohlc` and `candlestick` series, {@link ganttDownsampler} for `gantt`
    * series, {@link choroplethDownsampler} for `choropleth` series, and
-   * {@link minMaxDownsampler} for the rest. 3D and `pie` series are never
-   * downsampled.
+   * {@link minMaxDownsampler} for the rest. 3D, `pie`, and `sankey` series
+   * are never downsampled.
    */
   downsampler?: Downsampler;
 }
@@ -156,8 +157,14 @@ export class StaticDataSource extends AbstractPlotDataSource {
     const type = this.descriptors.find(
       descriptor => descriptor.id === request.seriesId
     )?.type;
-    // A 3D view or a pie has no pixel columns to reduce points into
-    if (type != null && (is3DSeriesType(type) || isPieSeriesType(type))) {
+    // A 3D view, a pie, or a Sankey diagram has no pixel columns to reduce
+    // points into
+    if (
+      type != null &&
+      (is3DSeriesType(type) ||
+        isPieSeriesType(type) ||
+        isSankeySeriesType(type))
+    ) {
       return { data, complete: true };
     }
     const downsampler = this.downsampler ?? getDefaultDownsampler(type);

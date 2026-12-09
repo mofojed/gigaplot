@@ -102,6 +102,21 @@ export interface PlotTheme {
   piePadding: number;
   /** Width in pixels of the outline drawn around the hovered slice. */
   pieHoverBorderWidth: number;
+  /** Width in pixels of the nodes of a `sankey` series. */
+  sankeyNodeWidth: number;
+  /**
+   * Space in pixels between the nodes in a column of a `sankey`, less where
+   * they would not fit.
+   */
+  sankeyNodePadding: number;
+  /** Opacity of the links of a `sankey`, in the color they flow from. */
+  sankeyLinkOpacity: number;
+  /** Opacity of the links of a `sankey` under the cursor, or of the node under it. */
+  sankeyHoverLinkOpacity: number;
+  /** Space in pixels kept between a `sankey` and the edges of its plot. */
+  sankeyPadding: number;
+  /** Width in pixels of the outline drawn around the hovered node or link. */
+  sankeyHoverBorderWidth: number;
   /** Background of the tooltip box and the axis label for the hovered x. */
   tooltipBackgroundColor: string;
   tooltipTextColor: string;
@@ -201,6 +216,12 @@ export const defaultPlotTheme: Readonly<PlotTheme> = Object.freeze({
   pieBorderWidth: 1,
   piePadding: 16,
   pieHoverBorderWidth: 2,
+  sankeyNodeWidth: 20,
+  sankeyNodePadding: 20,
+  sankeyLinkOpacity: 0.4,
+  sankeyHoverLinkOpacity: 0.75,
+  sankeyPadding: 16,
+  sankeyHoverBorderWidth: 2,
   tooltipBackgroundColor: '#403e41',
   tooltipTextColor: '#f0f0ee',
   tooltipBorderColor: '#5b5a5c',

@@ -124,6 +124,12 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 | `pieBorderWidth`      | `1`                        | Width of the outline between slices; zero draws none |
 | `piePadding`          | `16`                       | Space between a pie and the edges of its plot  |
 | `pieHoverBorderWidth` | `2`                        | Outline of the hovered slice, in the tooltip's text color |
+| `sankeyNodeWidth`     | `20`                       | Width of the nodes of a `sankey`               |
+| `sankeyNodePadding`   | `20`                       | Space between the nodes in a column of a `sankey`, less where they would not fit |
+| `sankeyLinkOpacity`   | `0.4`                      | Opacity of `sankey` links, in the color of the node they flow from |
+| `sankeyHoverLinkOpacity` | `0.75`                  | Opacity of the hovered link, or of the links of the hovered node |
+| `sankeyPadding`       | `16`                       | Space between a `sankey` and the edges of its plot |
+| `sankeyHoverBorderWidth` | `2`                     | Outline of the hovered node, in the tooltip's text color |
 | `tooltipBackgroundColor` | `#403e41`               | Tooltip box and hovered x axis label           |
 | `tooltipTextColor`    | `#f0f0ee`                  | Tooltip box and hovered x axis label text      |
 | `tooltipBorderColor`  | `#5b5a5c`                  | Tooltip box and hovered x axis label border    |

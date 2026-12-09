@@ -161,7 +161,7 @@ For a tour of everything below in one `deephaven.ui` dashboard, with live market
 
 ![The showcase dashboard with other tabs open: a 6 million point galaxy, the Lorenz attractor in 3D, venue share as a percent stacked area, and growth on a log axis](./_assets/showcase-dashboard-tabs.png)
 
-There is a function per plot type, like `deephaven.plot.express`: `gp.line`, `gp.scatter`, `gp.area`, `gp.ohlc`, `gp.candlestick`, `gp.gantt`, and `gp.choropleth`, in 3D `gp.scatter3d` and `gp.line3d`, and `gp.pie`. They share the options below, except where [3D plots](#3d-plots) and [pie charts](#pie-charts) say otherwise. 2D plots also take `x_scale` and `y_scale`, for [market hours and other scales](#market-hours-and-other-scales), and `x_axis` and `y_axis`, to [layer them](#layers-and-twin-axes) with `gp.layer`.
+There is a function per plot type, like `deephaven.plot.express`: `gp.line`, `gp.scatter`, `gp.area`, `gp.ohlc`, `gp.candlestick`, `gp.gantt`, and `gp.choropleth`, in 3D `gp.scatter3d` and `gp.line3d`, `gp.pie`, and `gp.sankey`. They share the options below, except where [3D plots](#3d-plots), [pie charts](#pie-charts), and [Sankey diagrams](#sankey-diagrams) say otherwise. 2D plots also take `x_scale` and `y_scale`, for [market hours and other scales](#market-hours-and-other-scales), and `x_axis` and `y_axis`, to [layer them](#layers-and-twin-axes) with `gp.layer`.
 
 Numeric and `Instant` columns are supported.
 `Instant` values keep full nanosecond precision, and their axis is labelled with dates in the time zone and date time format from your workspace settings, including any format rule for the column. The labels show more fractional seconds when you zoom in far enough to need them.
@@ -555,6 +555,41 @@ Values are summed per category on the server, so the table can have any number o
 Slices are ordered from largest to smallest, as in `dx.pie`; pass `sort=False` to keep the order categories first appear in. `direction` (`"clockwise"` or `"counterclockwise"`) and `rotation`, in degrees from 12 o'clock, place them. `hole` cuts out the middle for a donut, and `opacity` fades the slices. `text_info` picks what is written on slices with room for it: `"label"`, `"value"`, and `"percent"`, joined with `+` as in plotly, or `"none"`. `color_discrete_sequence` and `color_discrete_map` color slices in turn and by category, and `labels` renames the values column in tooltips. Hovering a slice outlines it and lists its value and share. The legend is beside the pie by default; pass `legend_position="overlay"` to list it across the top.
 
 See [examples/pie_trades.py](examples/pie_trades.py) for live pies, and a pie of a million rows over ten thousand symbols.
+
+### Sankey diagrams
+
+`gp.sankey` shows flows between categories, like plotly's `go.Sankey`, but from a table of links rather than node indexes. `source` is the column of the category each row flows from and `target` the one it flows to, of any type, and `value` the column to sum per link; without `value`, rows are counted. A value in both columns is the same node, so links chain through it, and steps draw as columns left to right. Only positive totals are drawn, and rows flowing from a category to itself are left out.
+
+```python
+from deephaven import merge, time_table
+import deephaven_plugin_gigaplot as gp
+
+orders = time_table("PT0.1s").update(
+    [
+        "Channel = ii % 3 == 0 ? `Web` : ii % 3 == 1 ? `Mobile` : `API`",
+        "Venue = ii % 4 < 2 ? `NYSE` : `Nasdaq`",
+        "Outcome = ii % 10 < 8 ? `Filled` : `Cancelled`",
+        "Shares = 100 * (1 + ii % 7)",
+    ]
+)
+
+# A row per step, so both steps share the same columns
+steps = merge(
+    [
+        orders.view(["From = Channel", "To = Venue", "Shares"]),
+        orders.view(["From = Venue", "To = Outcome", "Shares"]),
+    ]
+)
+
+flow_sankey = gp.sankey(steps, source="From", target="To", value="Shares", title="Order flow")
+venues_sankey = gp.sankey(orders, source="Channel", target="Venue", node_align="left")
+```
+
+Values are summed per link on the server, so the table can have any number of rows, and only the links are sent to the browser. A ticking table updates the diagram live: each node keeps its color as it grows, shrinks, and moves, and new nodes take the next color. `max_links`, 1000 by default, keeps only the largest links; pass `None` to draw every link.
+
+Nodes are placed in columns along the longest path to them, each as tall as the larger of what flows in and out of it, and ordered to keep links level. `node_align` picks the column of nodes at the ends: `"justify"`, the default, puts nodes nothing flows out of in the last column, `"left"` and `"right"` push nodes as far toward that side as their links allow, and `"center"` is `"left"` with nodes nothing flows into just before their first target. Links that would close a loop are left out. `node_width` and `node_padding` size nodes and the space between them in pixels, and `link_opacity` fades the links, which take the color of the node they flow from. `color_discrete_sequence` and `color_discrete_map` color nodes in turn and by category, and `labels` renames the values column in tooltips. Hovering a node brings out every link through it and lists what flows in and out, and hovering a link lists its value.
+
+See [examples/sankey_flows.py](examples/sankey_flows.py) for a power grid whose flows rise and fall several times a second, live order flows, and a Sankey of a million rows of spending over a hundred departments.
 
 ### Market hours and other scales
 

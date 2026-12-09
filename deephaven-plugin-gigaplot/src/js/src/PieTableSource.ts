@@ -26,7 +26,7 @@ export interface PieTableSourceOptions {
 }
 
 /** A cell as a number, unwrapping the JS API's wrappers of longs and decimals. */
-function toNumber(value: unknown): number {
+export function toNumber(value: unknown): number {
   if (typeof value === "number") {
     return value;
   }

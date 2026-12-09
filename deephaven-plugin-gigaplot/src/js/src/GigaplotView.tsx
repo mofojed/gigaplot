@@ -19,6 +19,9 @@ import LayeredGigaplotView, {
   type LayeredGigaplotViewProps,
 } from "./LayeredGigaplotView";
 import PieGigaplotView, { type PieGigaplotViewProps } from "./PieGigaplotView";
+import SankeyGigaplotView, {
+  type SankeyGigaplotViewProps,
+} from "./SankeyGigaplotView";
 import TableDataSource, {
   type InstantFormatterFactory,
   type TableDataSourceOptions,
@@ -271,17 +274,22 @@ function TableGigaplotView({
 
 /**
  * A 2D plot of layers, each from a table of its own, a plot of one table,
- * which is how 3D plots are sent, or a pie.
+ * which is how 3D plots are sent, a pie, or a Sankey diagram.
  */
 export type GigaplotViewProps =
   | (TableGigaplotViewProps & { layers?: undefined })
   | LayeredGigaplotViewProps
-  | (PieGigaplotViewProps & { layers?: undefined });
+  | (PieGigaplotViewProps & { layers?: undefined })
+  | (SankeyGigaplotViewProps & { layers?: undefined });
 
 export function GigaplotView(props: GigaplotViewProps): JSX.Element {
   if (props.layers == null && props.type === "pie") {
     // eslint-disable-next-line react/jsx-props-no-spreading
     return <PieGigaplotView {...(props as PieGigaplotViewProps)} />;
+  }
+  if (props.layers == null && props.type === "sankey") {
+    // eslint-disable-next-line react/jsx-props-no-spreading
+    return <SankeyGigaplotView {...(props as SankeyGigaplotViewProps)} />;
   }
   if (props.layers != null) {
     // eslint-disable-next-line react/jsx-props-no-spreading

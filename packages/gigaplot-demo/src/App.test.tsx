@@ -106,8 +106,8 @@ it.each(["scatter-3d", "line-3d", "lorenz-3d", "ripple-3d", "star-field"])(
   },
 );
 
-it.each(["pie", "pie-live"])(
-  "draws the %s example as a pie",
+it.each(["pie", "pie-live", "sankey", "sankey-live"])(
+  "draws the %s example with Canvas 2D",
   async (exampleId) => {
     const { container } = render(<App />);
     fireEvent.click(screen.getByTestId(`example-${exampleId}`));
