@@ -204,3 +204,27 @@ it('refuses series that are not pies', async () => {
   await expect(view.initialize()).rejects.toThrow('cannot draw line');
   view.destroy();
 });
+
+it('moves slices to their new sizes, growing new ones and shrinking old ones', async () => {
+  let now = 1000;
+  const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+  const source = makeSource();
+  const view = new PieView(container, source, { animation: { duration: 100 } });
+  const idle = waitForIdle(view);
+  await view.initialize();
+  await idle;
+  await nextFrame();
+
+  source.setSlices('sales', ['a', 'b', 'd'], [1, 2, 5]);
+  now += 50;
+  await nextFrame();
+  const halfway = getSlices(view);
+  expect(halfway.d[1]).toBeCloseTo(2.5);
+  expect(halfway.c[1]).toBeCloseTo(2.5);
+
+  now += 100;
+  await nextFrame();
+  expect(Object.keys(getSlices(view)).sort()).toEqual(['a', 'b', 'd']);
+  view.destroy();
+  nowSpy.mockRestore();
+});

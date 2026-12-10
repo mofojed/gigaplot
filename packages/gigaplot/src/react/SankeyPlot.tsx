@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { PlotDataSource } from '../model/PlotDataSource';
 import type { PlotThemeOverrides } from '../theme/PlotTheme';
+import type { PlotAnimationOptions } from '../view/seriesAnimation';
 import type { SankeyHover } from '../view/SankeyHoverPainter';
 import { SankeyView, type SankeyOptions } from '../view/SankeyView';
 
@@ -17,6 +18,13 @@ export interface SankeyPlotProps extends SankeyOptions {
   followCssTheme?: boolean;
   /** Highlights the node or link under the cursor and lists its values. Defaults to true. */
   tooltip?: boolean;
+  /**
+   * Moves nodes and links to their new sizes and places when the data changes:
+   * what is new grows from nothing, and what is gone shrinks away. `true`
+   * animates with the defaults. Defaults to false. Changing it does not
+   * recreate the chart.
+   */
+  animation?: boolean | PlotAnimationOptions;
   className?: string;
   style?: CSSProperties;
   onRendererChanged?: (name: string) => void;
@@ -39,6 +47,7 @@ export function SankeyPlot({
   theme,
   followCssTheme,
   tooltip,
+  animation,
   nodeAlign,
   className,
   style,
@@ -53,8 +62,8 @@ export function SankeyPlot({
   // Latest values are read through refs so changing them does not recreate the view
   const callbacksRef = useRef({ onRendererChanged, onFrame, onHover, onError });
   callbacksRef.current = { onRendererChanged, onFrame, onHover, onError };
-  const initialRef = useRef({ theme, tooltip, nodeAlign });
-  initialRef.current = { theme, tooltip, nodeAlign };
+  const initialRef = useRef({ theme, tooltip, animation, nodeAlign });
+  initialRef.current = { theme, tooltip, animation, nodeAlign };
 
   const hasHoverListener = onHover != null;
 
@@ -70,6 +79,7 @@ export function SankeyPlot({
         theme: initial.theme,
         followCssTheme,
         tooltip: initial.tooltip,
+        animation: initial.animation,
       });
       sankeyView.addEventListener('rendererchanged', ({ name }) =>
         callbacksRef.current.onRendererChanged?.(name)
@@ -110,6 +120,13 @@ export function SankeyPlot({
       view?.setSankeyOptions({ nodeAlign });
     },
     [view, nodeAlign]
+  );
+
+  useEffect(
+    function applyAnimation() {
+      view?.setAnimation(animation);
+    },
+    [view, animation]
   );
 
   useEffect(

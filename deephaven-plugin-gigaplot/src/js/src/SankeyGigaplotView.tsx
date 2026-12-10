@@ -7,6 +7,7 @@ import {
   type SankeyNodeAlign,
 } from "gigaplot";
 import SankeyTableSource from "./SankeyTableSource";
+import { useAnimationOptions, type AnimationProp } from "./animationOptions";
 import { useFetchedTable } from "./useFetchedTable";
 
 const CONTAINER_STYLE = {
@@ -36,6 +37,8 @@ export interface SankeyGigaplotViewProps {
   /** Colors of nodes by name. */
   colorMap?: Record<string, string> | null;
   tooltip?: boolean | null;
+  /** Animates changes as the table ticks. See `AnimationProp`. */
+  animation?: AnimationProp;
 }
 
 export function SankeyGigaplotView({
@@ -49,8 +52,10 @@ export function SankeyGigaplotView({
   colorway,
   colorMap,
   tooltip,
+  animation,
 }: SankeyGigaplotViewProps): JSX.Element {
   const dh = useApi();
+  const animationOptions = useAnimationOptions(animation);
   const [error, setError] = useState<unknown>(null);
 
   // Lists and dicts are recreated on every document update, so compare their contents
@@ -102,6 +107,7 @@ export function SankeyGigaplotView({
           theme={theme}
           nodeAlign={nodeAlign ?? undefined}
           tooltip={tooltip ?? undefined}
+          animation={animationOptions}
           onError={setError}
         />
       )}

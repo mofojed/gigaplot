@@ -23,11 +23,13 @@ import {
   type PieHover,
 } from './PieHoverPainter';
 import { PiePainter, type DrawnPie } from './PiePainter';
+import { easeInOutCubic, easeOutCubic, type Easing } from './seriesAnimation';
 import {
   findPieSlice,
   formatPieValue,
   getPieGeometry,
   layoutPie,
+  tweenPieLayout,
   type PieDirection,
   type PieLayout,
   type PieTextPart,
@@ -114,14 +116,29 @@ export class PieView extends CanvasChartView<PieHover> {
   /** The pies of the last frame drawn, which hover tests against. */
   private pies: DrawnPie[] = [];
 
+  /** Each pie as last drawn, which an animation starts from. */
+  private drawnLayouts = new Map<string, PieLayout>();
+
+  /** Pies moving to new data: where each started, and when. */
+  private tweens = new Map<
+    string,
+    { from: PieLayout; start: number; ease: Easing }
+  >();
+
   constructor(
     container: HTMLElement,
     source: PlotDataSource,
     options: PieViewOptions = {}
   ) {
-    const { theme, followCssTheme, tooltip, legendPosition, ...pieOptions } =
-      options;
-    super(container, source, { theme, followCssTheme, tooltip });
+    const {
+      theme,
+      followCssTheme,
+      tooltip,
+      animation,
+      legendPosition,
+      ...pieOptions
+    } = options;
+    super(container, source, { theme, followCssTheme, tooltip, animation });
     this.pieOptions = pieOptions;
     this.legendPosition = legendPosition ?? 'right';
     this.piePainter = new PiePainter(this.createLayer('data'));
@@ -172,11 +189,71 @@ export class PieView extends CanvasChartView<PieHover> {
     this.invalidate();
   }
 
+  protected beforeSeriesDataChange(seriesId: string): void {
+    const drawn = this.drawnLayouts.get(seriesId);
+    if (this.animation != null && drawn != null && drawn.slices.length > 0) {
+      this.tweens.set(seriesId, {
+        from: drawn,
+        start: performance.now(),
+        // A pie interrupted while moving carries on at speed
+        ease: this.tweens.has(seriesId) ? easeOutCubic : easeInOutCubic,
+      });
+    }
+  }
+
+  protected getRemainingAnimationMs(now: number): number {
+    let remaining = 0;
+    const duration = this.animation?.duration ?? 0;
+    this.tweens.forEach(({ start }) => {
+      remaining = Math.max(remaining, start + duration - now);
+    });
+    return remaining;
+  }
+
+  /** A pie's layout as it is drawn now, partway to its data if moving. */
+  private getDrawnLayout(
+    id: string,
+    layout: PieLayout,
+    now: number
+  ): PieLayout {
+    const tween = this.tweens.get(id);
+    if (tween == null) {
+      return layout;
+    }
+    const progress =
+      this.animation != null
+        ? (now - tween.start) / this.animation.duration
+        : 1;
+    if (progress >= 1) {
+      this.tweens.delete(id);
+      return layout;
+    }
+    const { direction, rotation } = this.pieOptions;
+    return tweenPieLayout(tween.from, layout, tween.ease(progress), {
+      direction,
+      rotation,
+    });
+  }
+
   /** Lays out the slices of every pie and picks their colors. */
   private layOutPies(): LaidOutPie[] {
     const { hole, ...layoutOptions } = this.pieOptions;
-    return this.getChartSeries().map(descriptor => {
-      const layout = layoutPie(this.data.get(descriptor.id), layoutOptions);
+    const now = performance.now();
+    const series = this.getChartSeries();
+    const ids = new Set(series.map(({ id }) => id));
+    this.drawnLayouts.forEach((_layout, id) => {
+      if (!ids.has(id)) {
+        this.drawnLayouts.delete(id);
+        this.tweens.delete(id);
+      }
+    });
+    return series.map(descriptor => {
+      const layout = this.getDrawnLayout(
+        descriptor.id,
+        layoutPie(this.data.get(descriptor.id), layoutOptions),
+        now
+      );
+      this.drawnLayouts.set(descriptor.id, layout);
       const sliceColors = descriptor.style?.sliceColors;
       const colors = layout.slices.map(({ label }) =>
         this.getNamedColor(label, sliceColors)

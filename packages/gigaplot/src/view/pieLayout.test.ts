@@ -7,6 +7,7 @@ import {
   getPieGeometry,
   getSliceTextPosition,
   layoutPie,
+  tweenPieLayout,
 } from './pieLayout';
 
 const geometry = getPieGeometry(
@@ -117,5 +118,28 @@ describe('slice text', () => {
     expect(formatPieValue(42, 100)).toBe('42');
     expect(formatPieValue(0.123456, 1)).toBe('0.123');
     expect(formatPieValue(1234.5678, 10_000)).toBe('1235');
+  });
+});
+
+it('tweens slices by label, keeping the pie whole as they change order', () => {
+  const from = layoutPie(pieSeriesData(['a', 'b'], [1, 1]), { sort: false });
+  const to = layoutPie(pieSeriesData(['a', 'c'], [3, 1]), { sort: false });
+  const half = tweenPieLayout(from, to, 0.5);
+
+  // b shrinks where it was, and c grows where it ends up, after b
+  expect(half.slices.map(slice => slice.label)).toEqual(['a', 'b', 'c']);
+  const [a, b, c] = half.slices;
+  expect(a.fraction).toBeCloseTo((0.5 + 0.75) / 2);
+  expect(b.endAngle - b.startAngle).toBeCloseTo((Math.PI * 2 * 0.5) / 2);
+  expect(c.endAngle - c.startAngle).toBeCloseTo((Math.PI * 2 * 0.25) / 2);
+  expect(c.endAngle - a.startAngle).toBeCloseTo(Math.PI * 2);
+
+  const end = tweenPieLayout(from, to, 1).slices.filter(
+    slice => slice.fraction > 0
+  );
+  expect(end.map(slice => slice.label)).toEqual(['a', 'c']);
+  end.forEach((slice, i) => {
+    expect(slice.startAngle).toBeCloseTo(to.slices[i].startAngle);
+    expect(slice.endAngle).toBeCloseTo(to.slices[i].endAngle);
   });
 });

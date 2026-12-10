@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { PlotDataSource } from '../model/PlotDataSource';
 import type { PlotThemeOverrides } from '../theme/PlotTheme';
+import type { PlotAnimationOptions } from '../view/seriesAnimation';
 import type { PlotLegendPosition } from '../view/LegendPainter';
 import type { PieHover } from '../view/PieHoverPainter';
 import { PieView, type PieOptions } from '../view/PieView';
@@ -18,6 +19,13 @@ export interface PiePlotProps extends PieOptions {
   followCssTheme?: boolean;
   /** Outlines the slice under the cursor and lists its values. Defaults to true. */
   tooltip?: boolean;
+  /**
+   * Moves slices to their new sizes and places when the data changes:
+   * what is new grows from nothing, and what is gone shrinks away. `true`
+   * animates with the defaults. Defaults to false. Changing it does not
+   * recreate the chart.
+   */
+  animation?: boolean | PlotAnimationOptions;
   /** Where to list the slices. Defaults to `right`. */
   legendPosition?: PlotLegendPosition;
   className?: string;
@@ -42,6 +50,7 @@ export function PiePlot({
   theme,
   followCssTheme,
   tooltip,
+  animation,
   legendPosition,
   hole,
   sort,
@@ -65,12 +74,14 @@ export function PiePlot({
   const initialRef = useRef({
     theme,
     tooltip,
+    animation,
     legendPosition,
     pieOptions: { hole, sort, direction, rotation, textInfo, opacity },
   });
   initialRef.current = {
     theme,
     tooltip,
+    animation,
     legendPosition,
     pieOptions: { hole, sort, direction, rotation, textInfo, opacity },
   };
@@ -89,6 +100,7 @@ export function PiePlot({
         theme: initial.theme,
         followCssTheme,
         tooltip: initial.tooltip,
+        animation: initial.animation,
         legendPosition: initial.legendPosition,
       });
       pieView.addEventListener('rendererchanged', ({ name }) =>
@@ -135,6 +147,13 @@ export function PiePlot({
       });
     },
     [view, hole, sort, direction, rotation, textInfo, opacity]
+  );
+
+  useEffect(
+    function applyAnimation() {
+      view?.setAnimation(animation);
+    },
+    [view, animation]
   );
 
   useEffect(

@@ -28,6 +28,7 @@ import TableDataSource, {
 } from "./TableDataSource";
 import type { DownsampleParams } from "./downsampleParams";
 import { createInstantFormatter } from "./instantFormatter";
+import { useAnimationOptions, type AnimationProp } from "./animationOptions";
 import { getTooltipOptions, type TooltipProp } from "./tooltipOptions";
 import { useFetchedTable } from "./useFetchedTable";
 
@@ -96,6 +97,8 @@ export interface TableGigaplotViewProps {
   tooltip?: TooltipProp;
   /** Where to draw the legend. Defaults to over the top of the plot. */
   legendPosition?: PlotLegendPosition;
+  /** Moves a 3D plot's points as the table changes. See `AnimationProp`. */
+  animation?: AnimationProp;
 }
 
 function TableGigaplotView({
@@ -130,8 +133,10 @@ function TableGigaplotView({
   yScale,
   tooltip,
   legendPosition,
+  animation,
 }: TableGigaplotViewProps): JSX.Element {
   const dh = useApi();
+  const animationOptions = useAnimationOptions(animation);
   const [error, setError] = useState<unknown>(null);
   const [isDownsampling, setIsDownsampling] = useState(false);
 
@@ -256,6 +261,7 @@ function TableGigaplotView({
           showAxes={showAxes ?? undefined}
           pointScaling={pointScaling ?? undefined}
           depthFade={depthFade ?? undefined}
+          animation={animationOptions}
           onError={setError}
         />
       )}
@@ -264,6 +270,7 @@ function TableGigaplotView({
           source={source}
           tooltip={tooltipOptions}
           legendPosition={legendPosition}
+          animation={animationOptions}
           onError={setError}
         />
       )}

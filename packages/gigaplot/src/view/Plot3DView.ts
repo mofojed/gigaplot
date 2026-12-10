@@ -37,6 +37,11 @@ import type { PlotArea } from './AxisPainter';
 import { Hover3DPainter } from './Hover3DPainter';
 import { LegendPainter, type PlotLegendPosition } from './LegendPainter';
 import {
+  SeriesAnimator,
+  resolveAnimationOptions,
+  type PlotAnimationOptions,
+} from './seriesAnimation';
+import {
   findHover3D,
   hover3DPointsEqual,
   type Plot3DHoverPoint,
@@ -97,6 +102,13 @@ export interface Plot3DViewOptions {
    * fully transparent, so depth reads at a glance.
    */
   depthFade?: number;
+  /**
+   * Moves points to their new positions when the source's data changes,
+   * pairing them by index, rather than jumping. `true` animates with the
+   * defaults, and an object changes only the parts it sets. Defaults to
+   * false.
+   */
+  animation?: boolean | PlotAnimationOptions;
 }
 
 export interface Plot3DViewEventMap {
@@ -177,6 +189,8 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
   /** The box fitted to the data, when the shape gives none. Reset when data changes. */
   private dataBox: Bounds3D | undefined;
 
+  private animator: SeriesAnimator;
+
   private camera: Plot3DCamera;
 
   private homeCamera: Plot3DCamera;
@@ -229,6 +243,10 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
     this.camera = this.homeCamera;
     this.tooltip = options.tooltip !== false;
     this.legendPosition = options.legendPosition ?? 'overlay';
+    this.animator = new SeriesAnimator(
+      (id, data) => this.renderer?.setSeriesData(id, data),
+      resolveAnimationOptions(options.animation)
+    );
 
     this.container.style.position = 'relative';
     this.container.setAttribute('data-dh-plot-status', 'loading');
@@ -432,7 +450,10 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
       let bounds: Bounds | undefined;
       const { renderer } = this;
       this.shape.series.forEach(series => {
-        const data = renderer?.getSeriesData(series.id);
+        // The data a moving series ends on, so the box does not follow it
+        const data =
+          this.animator.getTarget(series.id) ??
+          renderer?.getSeriesData(series.id);
         if (data != null) {
           bounds = unionBounds(bounds, getSeriesBounds(data));
         }
@@ -467,6 +488,17 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
   setTooltip(tooltip: boolean | undefined): void {
     this.tooltip = tooltip !== false;
     this.invalidateHover();
+  }
+  /**
+   * Changes how points move when the data changes. See
+   * {@link Plot3DViewOptions.animation}. Turning it off ends any animation
+   * on its final frame.
+   */
+  setAnimation(animation: boolean | PlotAnimationOptions | undefined): void {
+    this.animator.options = resolveAnimationOptions(animation);
+    if (this.animator.options == null && this.animator.settleAll()) {
+      this.invalidate();
+    }
   }
 
   setLegendPosition(position: PlotLegendPosition | undefined): void {
@@ -566,6 +598,10 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
     if (renderer == null || this.width <= 0 || this.height <= 0) {
       return;
     }
+    const isAnimating = this.animator.update(
+      performance.now(),
+      new Set(this.shape.series.map(({ id }) => id))
+    );
     const area = this.getPlotArea();
     const projection = createProjection3D({
       bounds: this.getBox(),
@@ -598,6 +634,9 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
     });
     renderer.render();
     this.emit('frame', {});
+    if (isAnimating) {
+      this.invalidate();
+    }
   }
 
   private renderHover(): void {
@@ -684,7 +723,16 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
         renderer != null
       ) {
         this.complete.set(descriptor.id, result.complete);
-        renderer.setSeriesData(descriptor.id, result.data);
+        const displayed = renderer.getSeriesData(descriptor.id);
+        if (
+          this.animator.canMove(displayed, result.data) &&
+          displayed != null
+        ) {
+          this.animator.move(descriptor.id, displayed, result.data);
+        } else {
+          this.animator.stop(descriptor.id);
+          renderer.setSeriesData(descriptor.id, result.data);
+        }
         this.dataBox = undefined;
       }
     });
@@ -751,7 +799,11 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
       delta => this.complete.get(delta.seriesId) === true
     );
     if (applicable.length > 0) {
-      renderer.applyDeltas(applicable);
+      this.animator.applyDeltas(applicable, {
+        getDisplayed: id => renderer.getSeriesData(id),
+        canAnimate: () => true,
+        applyDeltas: direct => renderer.applyDeltas(direct),
+      });
       this.dataBox = undefined;
       this.invalidate();
     }
@@ -835,6 +887,7 @@ export class Plot3DView extends PlotEventEmitter<Plot3DViewEventMap> {
 
   destroy(): void {
     this.isDestroyed = true;
+    this.animator.stopAll();
     this.unobserveTheme?.();
     this.unobserveTheme = undefined;
     this.abortController?.abort();

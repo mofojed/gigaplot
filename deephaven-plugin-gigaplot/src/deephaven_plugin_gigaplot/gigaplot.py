@@ -136,10 +136,21 @@ _WHEELS = ("zoom", "pan")
 
 Animation = bool | int | float
 """
-Whether scatter and line points move to their new positions when the table
-changes, rather than jump: True for the default duration, False for none, or
-how long they take, in milliseconds.
+Whether what a plot draws moves to its new place when the table changes,
+rather than jumping: True for the default duration, False for none, or how
+long it takes, in milliseconds.
 """
+
+
+def _parse_animation(animation: Animation | None) -> bool | float | None:
+    if animation is None or isinstance(animation, bool):
+        return animation
+    if not isinstance(animation, (int, float)) or not animation >= 0:
+        raise ValueError(
+            f"animation must be True, False, or a duration in milliseconds, got {animation!r}"
+        )
+    return float(animation)
+
 
 # Must match TOOLTIP_PARTS in tooltipOptions.ts
 _TOOLTIP_PARTS = ("box", "markers", "guides", "x_axis_label", "y_axis_labels")
@@ -673,13 +684,7 @@ def _resolve_plot(plot: Plot) -> _ResolvedPlot:
         )
     if plot.wheel is not None and plot.wheel not in _WHEELS:
         raise ValueError(f"wheel must be one of {list(_WHEELS)}, got {plot.wheel!r}")
-    animation = plot.animation
-    if animation is not None and not isinstance(animation, bool):
-        if not isinstance(animation, (int, float)) or not animation >= 0:
-            raise ValueError(
-                f"animation must be True, False, or a duration in milliseconds, got {animation!r}"
-            )
-        animation = float(animation)
+    animation = _parse_animation(plot.animation)
     return _ResolvedPlot(
         layers=named,
         axes=tuple(axes.items()),
@@ -795,9 +800,9 @@ def layer(
         wheel: What the mouse wheel does: "zoom" about the cursor, or "pan",
             which scrolls the plot and zooms with ctrl or cmd held. Defaults
             to the first plot's, and then to "zoom".
-        animation: Whether scatter and line points move to their new
-            positions when their tables change: True, False, or a duration in
-            milliseconds. Defaults to the first plot's, and then to False.
+        animation: Whether the plots move to their new places when their
+            tables change: True, False, or a duration in milliseconds.
+            Defaults to the first plot's, and then to False.
 
     Returns:
         The layered plot.
@@ -1311,6 +1316,7 @@ def area(
     fill: Fill | Sequence[Fill | None] | None = None,
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     """
     Plot columns of a table as filled areas. Like ``deephaven.plot.express``,
@@ -1369,6 +1375,9 @@ def area(
         y_axis: The y axis to draw against: "left", the default, "right" for
             a second y axis on the right, a name of your own, or an
             :func:`axis`.
+        animation: Move areas to their new heights when the table changes,
+            rather than jump: True for the default of 300 milliseconds, or how
+            long it takes, in milliseconds. Defaults to False.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1402,6 +1411,7 @@ def area(
         title,
         tooltip,
         legend_position,
+        animation=animation,
     )
 
 
@@ -1423,6 +1433,7 @@ def _bars(
     y_scale: ScaleLike,
     x_axis: AxisRef | None,
     y_axis: AxisRef | None,
+    animation: Animation | None = None,
 ) -> Plot:
     ohlc = tuple(tuple(columns) for columns in _ohlc_columns(open, high, low, close))
     return _single(
@@ -1443,6 +1454,7 @@ def _bars(
         title,
         tooltip,
         legend_position,
+        animation=animation,
     )
 
 
@@ -1463,6 +1475,7 @@ def ohlc(
     y_scale: ScaleLike = None,
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     """
     Plot open, high, low, and close values as OHLC bars: a line from low to
@@ -1516,6 +1529,9 @@ def ohlc(
         y_axis: The y axis to draw against: "left", the default, "right" for
             a second y axis on the right, a name of your own, or an
             :func:`axis`.
+        animation: Move bars to their new prices when the table changes, rather
+            than jump: True for the default of 300 milliseconds, or how long it
+            takes, in milliseconds. Defaults to False.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1537,6 +1553,7 @@ def ohlc(
         y_scale,
         x_axis,
         y_axis,
+        animation,
     )
 
 
@@ -1557,6 +1574,7 @@ def candlestick(
     y_scale: ScaleLike = None,
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     """
     Plot open, high, low, and close values as candlesticks: a line from low to
@@ -1610,6 +1628,9 @@ def candlestick(
         y_axis: The y axis to draw against: "left", the default, "right" for
             a second y axis on the right, a name of your own, or an
             :func:`axis`.
+        animation: Move candles to their new prices when the table changes,
+            rather than jump: True for the default of 300 milliseconds, or how
+            long it takes, in milliseconds. Defaults to False.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1631,6 +1652,7 @@ def candlestick(
         y_scale,
         x_axis,
         y_axis,
+        animation,
     )
 
 
@@ -1656,6 +1678,7 @@ def gantt(
     visible_rows: int | None = None,
     visible_span: Any = None,
     wheel: Wheel | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     """
     Plot each row of a table as a bar from its start to its end, in a row
@@ -1746,6 +1769,10 @@ def gantt(
         wheel: What the mouse wheel does: "zoom" about the cursor, the
             default, or "pan", which scrolls down the rows and across with
             shift held, and zooms with ctrl or cmd held.
+        animation: Move bars to their new starts, ends, and rows when the table
+            changes, rather than jump: True for the default of 300
+            milliseconds, or how long it takes, in milliseconds. Defaults to
+            False.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1801,6 +1828,7 @@ def gantt(
         tooltip,
         legend_position,
         wheel,
+        animation,
     )
 
 
@@ -1824,6 +1852,7 @@ def choropleth(
     border_color: str | None = None,
     border_width: float | None = None,
     wheel: Wheel | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     """
     Color the regions of a map, such as countries or counties, by a value
@@ -1897,6 +1926,9 @@ def choropleth(
         border_width: The width of the regions' outlines, in pixels. Zero
             draws none.
         wheel: What the mouse wheel does: "zoom", the default, or "pan".
+        animation: Fade regions to their new colors when the table changes,
+            rather than jump: True for the default of 300 milliseconds, or how
+            long it takes, in milliseconds. Defaults to False.
 
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
@@ -1970,6 +2002,7 @@ def choropleth(
         tooltip,
         legend_position,
         wheel,
+        animation,
     )
 
 
@@ -2074,6 +2107,7 @@ def _plot_3d(
     x_range: Sequence[float] | None,
     y_range: Sequence[float] | None,
     z_range: Sequence[float] | None,
+    animation: Animation | None = None,
 ) -> ui.BaseElement:
     if not isinstance(tooltip, bool):
         raise ValueError(f"tooltip must be a bool for a 3D plot, got {tooltip!r}")
@@ -2117,6 +2151,7 @@ def _plot_3d(
         x_range=_parse_range("x_range", x_range),
         y_range=_parse_range("y_range", y_range),
         z_range=_parse_range("z_range", z_range),
+        animation=_parse_animation(animation),
     )
 
 
@@ -2140,6 +2175,7 @@ def scatter3d(
     x_range: Sequence[float] | None = None,
     y_range: Sequence[float] | None = None,
     z_range: Sequence[float] | None = None,
+    animation: Animation | None = None,
 ) -> ui.BaseElement:
     """
     Plot columns of a table as points in 3D. Drag to rotate, scroll to zoom,
@@ -2180,6 +2216,9 @@ def scatter3d(
             with distance, so nearer points look bigger.
         depth_fade: How much the farthest points fade, from 0, not at all, to
             1, fully transparent.
+        animation: Move points to their new positions when the table changes,
+            rather than jump: True for the default of 300 milliseconds, or how
+            long it takes, in milliseconds. Defaults to False.
 
     Returns:
         The plot element.
@@ -2205,6 +2244,7 @@ def scatter3d(
         x_range,
         y_range,
         z_range,
+        animation,
     )
 
 
@@ -2227,6 +2267,7 @@ def line3d(
     x_range: Sequence[float] | None = None,
     y_range: Sequence[float] | None = None,
     z_range: Sequence[float] | None = None,
+    animation: Animation | None = None,
 ) -> ui.BaseElement:
     """
     Plot columns of a table as lines in 3D, joining each series' points in
@@ -2265,6 +2306,9 @@ def line3d(
         width: Line width in pixels. Defaults to the theme's line width.
         depth_fade: How much the farthest parts of the lines fade, from 0, not
             at all, to 1, fully transparent.
+        animation: Move points to their new positions when the table changes,
+            rather than jump: True for the default of 300 milliseconds, or how
+            long it takes, in milliseconds. Defaults to False.
 
     Returns:
         The plot element.
@@ -2290,6 +2334,7 @@ def line3d(
         x_range,
         y_range,
         z_range,
+        animation,
     )
 
 
@@ -2399,6 +2444,7 @@ def pie(
     other_label: str = "Other",
     tooltip: bool = True,
     legend_position: LegendPosition = "right",
+    animation: Animation | None = None,
 ) -> ui.BaseElement:
     """
     Plot the share of a total each category of a table has, as the slices of
@@ -2455,6 +2501,10 @@ def pie(
         legend_position: Where to list the slices: "right", the default,
             beside the pie, or "overlay" across the top.
 
+        animation: Move slices to their new sizes when the table changes,
+            rather than jump, growing what is new from nothing and shrinking
+            what is gone away: True for the default of 300 milliseconds, or how
+            long it takes, in milliseconds. Defaults to False.
     Returns:
         The plot element.
     """
@@ -2518,6 +2568,7 @@ def pie(
             ),
             "tooltip": tooltip,
             "legend_position": legend_position,
+            "animation": _parse_animation(animation),
         },
     )
 
@@ -2606,6 +2657,7 @@ def sankey(
     link_opacity: float | None = None,
     max_links: int | None = 1000,
     tooltip: bool = True,
+    animation: Animation | None = None,
 ) -> ui.BaseElement:
     """
     Plot flows between categories as a Sankey diagram: a node per category,
@@ -2662,6 +2714,11 @@ def sankey(
         tooltip: Highlight the node or link under the cursor and list its
             values.
 
+        animation: Move nodes and links to their new sizes when the table
+            changes, rather than jump, growing what is new from nothing and
+            shrinking what is gone away: True for the default of 300
+            milliseconds, or how long it takes, in milliseconds. Defaults to
+            False.
     Returns:
         The plot element.
     """
@@ -2714,5 +2771,6 @@ def sankey(
                 else None
             ),
             "tooltip": tooltip,
+            "animation": _parse_animation(animation),
         },
     )

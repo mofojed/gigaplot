@@ -234,20 +234,28 @@ the `xScale` and `yScale` props, such as `linearScale` to show clock time. See
 
 ### Animated updates
 
-Pass `animation` to move the points of `scatter` and `line` series to their
-new positions when the source's data changes, rather than jump there:
+Pass `animation` to move what is drawn to its new place when the source's
+data changes, rather than jump there. Every plot takes it:
 
 ```tsx
 <Plot source={source} animation />
 <Plot source={source} animation={{ duration: 600 }} />
+<Plot3D source={source} animation />
+<PiePlot source={source} animation />
+<SankeyPlot source={source} animation />
 ```
 
-Points are paired by index. Points added appear in place, data that arrives
-mid flight sends points on from where they are, and while the plot follows
-its data the axes ease to their new ranges too. Zooming, panning, and resizing
-never animate. Series of more than `maxPoints`, 100,000
-by default, jump, since every frame uploads the whole series. Animation is off
-by default. See [docs/architecture.md](docs/architecture.md#animated-updates).
+Points, bars, and areas are paired by index, and move every column they are
+drawn from, so a candle's open, high, low, and close all move, a gantt bar's
+start and end, and a choropleth region's color, as long as its regions stay
+the same. Pie slices are paired by label, and Sankey nodes and links by name:
+what is new grows from nothing, and what is gone shrinks away. Points added
+appear in place, data that arrives mid flight sends things on from where they
+are at speed, and while a 2D plot follows its data the axes ease to their new
+ranges too. Zooming, panning, and resizing never animate. Series of more than
+`maxPoints`, 100,000 by default, jump, since every frame uploads the whole
+series. Animation is off by default. See
+[docs/architecture.md](docs/architecture.md#animated-updates).
 
 ### Theming
 

@@ -234,3 +234,69 @@ export function formatPieValue(value: number, total: number): string {
     total > 0 ? 10 ** (Math.floor(Math.log10(total)) - 3) : Number.NaN;
   return formatValue(value, resolution);
 }
+
+/**
+ * A pie `t` of the way from `from` to `to`, from 0 to 1, matching slices by
+ * label. Each slice's share and place move between the two, and slices are
+ * laid end to end in the order of their places, so the pie stays whole as
+ * slices change order. A slice that is new grows from nothing where it ends
+ * up, and one that is gone shrinks to nothing where it was, staying until
+ * `t` reaches 1. Pass the options both were laid out with.
+ */
+export function tweenPieLayout(
+  from: PieLayout,
+  to: PieLayout,
+  t: number,
+  {
+    direction = 'clockwise',
+    rotation = 0,
+  }: Pick<PieLayoutOptions, 'direction' | 'rotation'> = {}
+): PieLayout {
+  const lerp = (a: number, b: number): number => a + (b - a) * t;
+  const sign = direction === 'counterclockwise' ? -1 : 1;
+  const start =
+    TWELVE_O_CLOCK +
+    (Number.isFinite(rotation) ? rotation : 0) * (Math.PI / 180);
+  // How far round from the start a slice's middle is, from 0 to 1
+  const placeOf = (slice: PieSliceLayout): number => {
+    const turns =
+      ((((slice.startAngle + slice.endAngle) / 2 - start) * sign) % FULL_TURN) /
+      FULL_TURN;
+    return turns < 0 ? turns + 1 : turns;
+  };
+  const before = new Map(from.slices.map(slice => [slice.label, slice]));
+  const after = new Map(to.slices.map(slice => [slice.label, slice]));
+  const labels = [
+    ...to.slices.map(slice => slice.label),
+    ...from.slices.map(slice => slice.label).filter(label => !after.has(label)),
+  ];
+  const tweened = labels.map(label => {
+    const a = before.get(label);
+    const b = after.get(label);
+    return {
+      label,
+      value: lerp(a?.value ?? 0, b?.value ?? 0),
+      fraction: lerp(a?.fraction ?? 0, b?.fraction ?? 0),
+      place:
+        a != null && b != null
+          ? lerp(placeOf(a), placeOf(b))
+          : placeOf((a ?? b) as PieSliceLayout),
+    };
+  });
+  // Array.prototype.sort is stable, so slices in one place keep their order
+  tweened.sort((a, b) => a.place - b.place);
+  let angle = start;
+  const slices = tweened.map(({ label, value, fraction }) => {
+    const next = angle + sign * fraction * FULL_TURN;
+    const slice: PieSliceLayout = {
+      label,
+      value,
+      fraction,
+      startAngle: Math.min(angle, next),
+      endAngle: Math.max(angle, next),
+    };
+    angle = next;
+    return slice;
+  });
+  return { slices, total: lerp(from.total, to.total) };
+}

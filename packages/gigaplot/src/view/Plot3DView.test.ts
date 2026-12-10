@@ -261,3 +261,40 @@ it('reports when no renderer can draw 3D series', async () => {
   await expect(view.initialize()).rejects.toThrow(/No renderer/);
   view.destroy();
 });
+
+it('moves points to updated positions when animating', async () => {
+  let now = 1000;
+  const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+  const renderer = makeRenderer();
+  const source = makeSource();
+  const view = new Plot3DView(container, source, {
+    registry: makeRegistry(renderer),
+    animation: { duration: 100 },
+  });
+  const idle = waitForIdle(view);
+  await view.initialize();
+  await idle;
+  await nextFrame();
+
+  source.push([
+    {
+      type: 'update',
+      seriesId: 'a',
+      offset: 1,
+      data: seriesData3DFromArrays([20], [40], [60]),
+    },
+  ]);
+  expect(renderer.applyDeltas).not.toHaveBeenCalled();
+  now += 50;
+  await nextFrame();
+  const halfway = renderer.data.get('a');
+  expect(Array.from(halfway?.z ?? []).slice(0, 2)).toEqual([0, 45]);
+
+  now += 100;
+  await nextFrame();
+  expect(Array.from(renderer.data.get('a')?.z ?? []).slice(0, 2)).toEqual([
+    0, 60,
+  ]);
+  view.destroy();
+  nowSpy.mockRestore();
+});

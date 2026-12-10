@@ -9,6 +9,7 @@ import {
   type PlotThemeOverrides,
 } from "gigaplot";
 import PieTableSource from "./PieTableSource";
+import { useAnimationOptions, type AnimationProp } from "./animationOptions";
 import { useFetchedTable } from "./useFetchedTable";
 
 const CONTAINER_STYLE = {
@@ -42,6 +43,8 @@ export interface PieGigaplotViewProps {
   colorMap?: Record<string, string> | null;
   tooltip?: boolean | null;
   legendPosition?: PlotLegendPosition | null;
+  /** Animates changes as the table ticks. See `AnimationProp`. */
+  animation?: AnimationProp;
 }
 
 export function PieGigaplotView({
@@ -57,8 +60,10 @@ export function PieGigaplotView({
   colorMap,
   tooltip,
   legendPosition,
+  animation,
 }: PieGigaplotViewProps): JSX.Element {
   const dh = useApi();
+  const animationOptions = useAnimationOptions(animation);
   const [error, setError] = useState<unknown>(null);
 
   // Lists and dicts are recreated on every document update, so compare their contents
@@ -107,6 +112,7 @@ export function PieGigaplotView({
           opacity={opacity ?? undefined}
           tooltip={tooltip ?? undefined}
           legendPosition={legendPosition ?? undefined}
+          animation={animationOptions}
           onError={setError}
         />
       )}

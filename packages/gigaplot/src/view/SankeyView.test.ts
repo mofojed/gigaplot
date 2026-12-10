@@ -211,3 +211,30 @@ it('refuses series that are not sankey', async () => {
   await expect(view.initialize()).rejects.toThrow('cannot draw line');
   view.destroy();
 });
+
+it('moves nodes and links to new values when animating', async () => {
+  let now = 1000;
+  const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+  const source = makeSource();
+  const view = new SankeyView(container, source, {
+    animation: { duration: 100 },
+  });
+  await draw(view);
+  expect(getNodes(view).homes[1]).toBe(7);
+
+  source.setLinks(
+    'energy',
+    ['coal', 'gas', 'gas', 'power'],
+    ['power', 'power', 'heat', 'homes'],
+    [4, 3, 2, 3]
+  );
+  now += 50;
+  await nextFrame();
+  expect(getNodes(view).homes[1]).toBeCloseTo(5);
+
+  now += 100;
+  await nextFrame();
+  expect(getNodes(view).homes[1]).toBe(3);
+  view.destroy();
+  nowSpy.mockRestore();
+});

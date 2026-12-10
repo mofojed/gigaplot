@@ -8,7 +8,6 @@ import {
   PRIMARY_X_AXIS,
   PRIMARY_Y_AXIS,
   boundsEqual,
-  copySeriesData,
   getSeriesBounds,
   padBounds,
   unionBounds,
@@ -68,16 +67,14 @@ import {
   type PlacedAxis,
 } from './plotAxes';
 import {
-  applyDeltaToTransition,
-  createTransition,
+  SeriesAnimator,
+  easeInOutCubic,
+  easeOutCubic,
+  type Easing,
   interpolateBounds,
-  interpolateTransition,
   isAnimatedSeriesType,
   resolveAnimationOptions,
-  retargetTransition,
   type PlotAnimationOptions,
-  type ResolvedAnimationOptions,
-  type SeriesTransition,
 } from './seriesAnimation';
 
 const log = Log.module('PlotView');
@@ -199,8 +196,9 @@ export interface PlotViewOptions {
    */
   aspectRatio?: number;
   /**
-   * Moves the points of `scatter` and `line` series from where they were to
-   * where they are when the source's data changes, pairing points by index.
+   * Moves series from where they were to where they are when the source's
+   * data changes, pairing points by index, in every column they are drawn
+   * from, such as a candle's open, high, low, and close, or a region's color.
    * Points added appear in place, and points removed disappear. Data that
    * arrives mid flight sends points on from where they are drawn. While the
    * plot follows its data, the axes ease to their new ranges too. Zooming,
@@ -380,16 +378,9 @@ interface PlotView2D {
 /** The view easing from where it was to the latest, while following data. */
 interface ViewAnimation {
   from: PlotView2D;
+  ease: Easing;
   /** `performance.now()` when the view left `from`. */
   start: number;
-}
-
-/** A series moving to new data, frame by frame. */
-interface SeriesAnimation extends SeriesTransition {
-  /** `performance.now()` when the points left `from`. */
-  start: number;
-  /** Reused for every frame, since the renderer copies what it is given. */
-  frame: SeriesData;
 }
 
 /**
@@ -516,9 +507,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
 
   private pendingOverlay: PendingOverlay | undefined;
 
-  private animation: ResolvedAnimationOptions | undefined;
-
-  private animations = new Map<string, SeriesAnimation>();
+  private animator: SeriesAnimator;
 
   private viewAnimation: ViewAnimation | undefined;
 
@@ -631,7 +620,10 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.legendPosition = options.legendPosition ?? 'overlay';
     this.hoverPainter = new HoverPainter(this.hoverCanvas);
     this.tooltip = resolveTooltipOptions(options.tooltip);
-    this.animation = resolveAnimationOptions(options.animation);
+    this.animator = new SeriesAnimator(
+      (id, data) => this.renderer?.setSeriesData(id, data),
+      resolveAnimationOptions(options.animation)
+    );
 
     this.handleShapeChanged = this.handleShapeChanged.bind(this);
     this.handleDataChanged = this.handleDataChanged.bind(this);
@@ -1212,7 +1204,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     const previousArea = this.getPlotArea();
     this.seriesStates.clear();
     // What is drawn is in the old scales' units, so nothing can move from it
-    this.animations.clear();
+    this.animator.stopAll();
     this.viewAnimation = undefined;
     this.dataChangesShown = this.dataChangeCount;
     this.renderer?.setShape(this.shape);
@@ -1319,25 +1311,13 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
    * running on its final frame.
    */
   setAnimation(animation: boolean | PlotAnimationOptions | undefined): void {
-    this.animation = resolveAnimationOptions(animation);
-    if (this.animation == null) {
-      this.finishAnimations();
-      if (this.viewAnimation != null) {
+    this.animator.options = resolveAnimationOptions(animation);
+    if (this.animator.options == null) {
+      const isMoving = this.animator.settleAll();
+      if (isMoving || this.viewAnimation != null) {
         this.viewAnimation = undefined;
         this.invalidate();
       }
-    }
-  }
-
-  /** Jumps every running animation to its end. */
-  private finishAnimations(): void {
-    const { renderer } = this;
-    this.animations.forEach((animation, id) => {
-      renderer?.setSeriesData(id, animation.to);
-    });
-    if (this.animations.size > 0) {
-      this.animations.clear();
-      this.invalidate();
     }
   }
 
@@ -1346,89 +1326,15 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
    * its bounds and colors follow.
    */
   private getTargetSeriesData(id: string): SeriesData | undefined {
-    return this.animations.get(id)?.to ?? this.renderer?.getSeriesData?.(id);
+    return this.animator.getTarget(id) ?? this.renderer?.getSeriesData?.(id);
   }
 
-  /** True if a series of this descriptor moves to data this long. */
-  private canAnimate(descriptor: SeriesDescriptor, length: number): boolean {
+  /** True if a series of this descriptor may move rather than jump. */
+  private canAnimate(descriptor: SeriesDescriptor): boolean {
     return (
-      this.animation != null &&
+      this.animator.options != null &&
       this.renderer?.getSeriesData != null &&
-      isAnimatedSeriesType(descriptor.type) &&
-      length <= this.animation.maxPoints
-    );
-  }
-
-  private getAnimationProgress(animation: SeriesAnimation, now: number) {
-    return (now - animation.start) / (this.animation?.duration ?? 1);
-  }
-
-  /** Starts moving a series to `transition.to`, drawing its first frame. */
-  private startAnimation(
-    id: string,
-    transition: SeriesTransition,
-    start: number
-  ): void {
-    const animation: SeriesAnimation = {
-      ...transition,
-      start,
-      frame: copySeriesData(transition.to),
-    };
-    this.animations.set(id, animation);
-    this.renderer?.setSeriesData(
-      id,
-      interpolateTransition(
-        animation,
-        this.getAnimationProgress(animation, performance.now()),
-        animation.frame
-      )
-    );
-  }
-
-  /**
-   * Hands the renderer each animating series' positions for this frame, and
-   * its final data once it arrives. Returns true while any is still moving.
-   */
-  private updateAnimations(now: number): boolean {
-    const { renderer } = this;
-    if (this.animations.size === 0 || renderer == null) {
-      return false;
-    }
-    const ids = new Set(this.shape.series.map(({ id }) => id));
-    this.animations.forEach((animation, id) => {
-      const progress = this.getAnimationProgress(animation, now);
-      if (!ids.has(id)) {
-        this.animations.delete(id);
-      } else if (progress >= 1) {
-        this.animations.delete(id);
-        renderer.setSeriesData(id, animation.to);
-      } else {
-        renderer.setSeriesData(
-          id,
-          interpolateTransition(animation, progress, animation.frame)
-        );
-      }
-    });
-    return this.animations.size > 0;
-  }
-
-  /**
-   * Sends a moving series on to `to` instead, from where it is drawn now, to
-   * arrive when it was going to.
-   */
-  private retargetAnimation(
-    id: string,
-    running: SeriesAnimation,
-    to: SeriesData
-  ): void {
-    this.startAnimation(
-      id,
-      retargetTransition(
-        running,
-        this.getAnimationProgress(running, performance.now()),
-        to
-      ),
-      running.start
+      isAnimatedSeriesType(descriptor.type)
     );
   }
 
@@ -1448,23 +1354,21 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       return;
     }
     const { id } = descriptor;
-    if (this.canAnimate(descriptor, data.length)) {
-      const running = this.animations.get(id);
+    if (this.canAnimate(descriptor)) {
       const displayed = isAnimated ? renderer.getSeriesData?.(id) : undefined;
-      if (displayed != null && displayed.length > 0) {
-        this.startAnimation(
-          id,
-          createTransition(displayed, data),
-          performance.now()
-        );
+      if (displayed != null && this.animator.canMove(displayed, data)) {
+        this.animator.move(id, displayed, data);
         return;
       }
-      if (running != null && isRetargetable) {
-        this.retargetAnimation(id, running, data);
+      if (
+        isRetargetable &&
+        data.length <= (this.animator.options?.maxPoints ?? 0) &&
+        this.animator.retarget(id, data)
+      ) {
         return;
       }
     }
-    this.animations.delete(id);
+    this.animator.stop(id);
     renderer.setSeriesData(id, data);
   }
 
@@ -1718,13 +1622,19 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     if (animation == null) {
       return undefined;
     }
-    const progress = (now - animation.start) / (this.animation?.duration ?? 1);
-    if (!(progress < 1) || this.animation == null) {
+    const { options } = this.animator;
+    const progress = (now - animation.start) / (options?.duration ?? 1);
+    if (!(progress < 1) || options == null) {
       this.viewAnimation = undefined;
       return undefined;
     }
     const { from } = animation;
-    const viewport = interpolateBounds(from.viewport, this.viewport, progress);
+    const viewport = interpolateBounds(
+      from.viewport,
+      this.viewport,
+      progress,
+      animation.ease
+    );
     // Each other axis eases its own range, by linking it to the eased viewport
     const axisLinks = new Map<string, AxisLink>();
     this.axisLinks.forEach((link, id) => {
@@ -1745,7 +1655,8 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       const range = interpolateBounds(
         toRange(from.viewport, from.axisLinks.get(id)),
         toRange(this.viewport, link),
-        progress
+        progress,
+        animation.ease
       );
       const span = viewport[max] - viewport[min];
       const scale = span !== 0 ? (range.xMax - range.xMin) / span : link.scale;
@@ -1787,16 +1698,22 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
    */
   private followData(follow: () => void): void {
     const now = performance.now();
-    const from = this.getEasedView(now) ?? this.snapshotView();
+    const eased = this.getEasedView(now);
+    const from = eased ?? this.snapshotView();
     follow();
     if (
-      this.animation != null &&
+      this.animator.options != null &&
       this.seriesStates.size > 0 &&
       !this.isDestroyed &&
       (!boundsEqual(from.viewport, this.viewport) ||
         !axisLinksEqual(from.axisLinks, this.axisLinks))
     ) {
-      this.viewAnimation = { from, start: now };
+      this.viewAnimation = {
+        from,
+        // An easing interrupted carries on at speed
+        ease: eased != null ? easeOutCubic : easeInOutCubic,
+        start: now,
+      };
       this.invalidate();
     }
   }
@@ -1805,7 +1722,9 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.fitTickLabels();
     const now = performance.now();
     // Before anything reads the data back, such as the legend
-    const isAnimating = this.updateAnimations(now);
+    const isAnimating =
+      this.renderer != null &&
+      this.animator.update(now, new Set(this.shape.series.map(({ id }) => id)));
     const overlay = this.updatePendingOverlay(now);
     this.axisPainter.paint(
       this.width,
@@ -2088,14 +2007,11 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
         );
       }
     });
-    const duration = this.animation?.duration ?? 0;
-    this.animations.forEach(({ start }) => {
-      remaining = Math.max(remaining, start + duration - now);
-    });
+    remaining = Math.max(remaining, this.animator.getRemainingMs(now));
     if (this.viewAnimation != null) {
       remaining = Math.max(
         remaining,
-        this.viewAnimation.start + duration - now
+        this.viewAnimation.start + (this.animator.options?.duration ?? 0) - now
       );
     }
     return remaining;
@@ -2213,7 +2129,9 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
         // An animating series moves to data the plot asked for while
         // following its own data, rather than fading it in where it lands
         const isMoving =
-          isSameView && this.canAnimate(descriptor, plotData.length);
+          isSameView &&
+          this.canAnimate(descriptor) &&
+          plotData.length <= (this.animator.options?.maxPoints ?? 0);
         let isRetained = false;
         if (
           !isMoving &&
@@ -2377,92 +2295,36 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       const descriptors = new Map(
         this.shape.series.map(descriptor => [descriptor.id, descriptor])
       );
-      const direct: SeriesDelta[] = [];
-      // Appending and trimming move nothing, so a series only animates when
-      // points change, or when it is already on its way somewhere
-      const moving = new Set(
-        applicable
-          .filter(({ type }) => type === 'update' || type === 'replace')
-          .map(({ seriesId }) => seriesId)
-      );
-      // Every delta for a series in this batch moves it, or none do
-      const transitions = new Map<string, SeriesTransition | null>();
-      applicable.forEach(sourceDelta => {
-        const { seriesId } = sourceDelta;
-        const delta: SeriesDelta =
+      this.animator.applyDeltas(
+        applicable.map((sourceDelta): SeriesDelta =>
           sourceDelta.type === 'clear' || sourceDelta.type === 'trimStart'
             ? sourceDelta
             : {
                 ...sourceDelta,
                 data: toPlotSeriesData(
                   sourceDelta.data,
-                  getSeriesScales(descriptors.get(seriesId) ?? {}, scales)
+                  getSeriesScales(
+                    descriptors.get(sourceDelta.seriesId) ?? {},
+                    scales
+                  )
                 ),
-              };
-        let transition = transitions.get(seriesId);
-        if (transition === undefined) {
-          const descriptor = descriptors.get(seriesId);
-          // Resampled data only redirects a series already moving
-          const displayed =
-            descriptor != null &&
-            (resampled
-              ? this.animations.has(seriesId)
-              : moving.has(seriesId) || this.animations.has(seriesId)) &&
-            this.canAnimate(descriptor, 0)
-              ? renderer.getSeriesData?.(seriesId)
-              : undefined;
-          transition =
-            displayed != null && displayed.length > 0
-              ? createTransition(
-                  displayed,
-                  this.animations.get(seriesId)?.to ?? displayed
-                )
-              : null;
-          transitions.set(seriesId, transition);
+              }
+        ),
+        {
+          getDisplayed: id => renderer.getSeriesData?.(id),
+          canAnimate: id => {
+            const descriptor = descriptors.get(id);
+            return descriptor != null && this.canAnimate(descriptor);
+          },
+          applyDeltas: direct => renderer.applyDeltas(direct),
+          resampled,
         }
-        if (transition != null) {
-          applyDeltaToTransition(transition, delta);
-        } else {
-          direct.push(delta);
-        }
-      });
-      if (direct.length > 0) {
-        // The renderer holds a frame partway there, which deltas index past
-        direct.forEach(({ seriesId }) => {
-          const running = this.animations.get(seriesId);
-          if (running != null) {
-            renderer.setSeriesData(seriesId, running.to);
-            this.animations.delete(seriesId);
-          }
-        });
-        renderer.applyDeltas(direct);
-      }
-      const now = performance.now();
-      transitions.forEach((transition, seriesId) => {
-        if (transition == null) {
-          return;
-        }
-        const descriptor = descriptors.get(seriesId);
-        const running = this.animations.get(seriesId);
-        if (
-          descriptor != null &&
-          this.canAnimate(descriptor, transition.to.length)
-        ) {
-          if (resampled && running != null) {
-            this.retargetAnimation(seriesId, running, transition.to);
-          } else {
-            this.startAnimation(seriesId, transition, now);
-          }
-        } else {
-          this.animations.delete(seriesId);
-          renderer.setSeriesData(seriesId, transition.to);
-        }
-      });
+      );
       this.fitHomeToData();
       this.invalidate();
     }
     if (applicable.length < deltas.length) {
-      if (this.animation != null && !resampled) {
+      if (this.animator.options != null && !resampled) {
         this.dataChangeCount += 1;
       }
       this.scheduleDataRequest();
@@ -2726,7 +2588,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       cancelAnimationFrame(this.frame);
       this.frame = undefined;
     }
-    this.animations.clear();
+    this.animator.stopAll();
     this.viewAnimation = undefined;
     this.renderer?.destroy();
     this.renderer = null;

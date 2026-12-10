@@ -5,6 +5,7 @@ import {
   findSankeyNode,
   getLinkCenter,
   layoutSankey,
+  tweenSankeyLayout,
   type SankeyLayout,
   type SankeyNodeAlign,
 } from './sankeyLayout';
@@ -248,4 +249,25 @@ describe('hit testing', () => {
     });
     expect(findSankeyLink(result, AREA.left - 1, AREA.top)).toBe(-1);
   });
+});
+
+it('tweens nodes and links by name, growing new ones and shrinking old ones', () => {
+  const from = layoutSankey(sankeySeriesData(['a'], ['b'], [4]), AREA, OPTIONS);
+  const to = layoutSankey(sankeySeriesData(['a'], ['c'], [4]), AREA, OPTIONS);
+  const half = tweenSankeyLayout(from, to, 0.5);
+
+  expect(half.nodes.map(node => node.label)).toEqual(['a', 'c', 'b']);
+  const [a, c, b] = half.nodes;
+  expect(a.value).toBe(4);
+  expect(c.value).toBe(2);
+  expect(b.value).toBe(2);
+  // The new link and the old one each carry half
+  expect(half.links.map(link => link.value)).toEqual([2, 2]);
+  expect(half.links.map(link => half.nodes[link.target].label)).toEqual([
+    'c',
+    'b',
+  ]);
+  expect(a.linksOut).toEqual([0, 1]);
+  expect(c.linksIn).toEqual([0]);
+  expect(b.linksIn).toEqual([1]);
 });

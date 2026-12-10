@@ -1,10 +1,19 @@
-import { seriesDataFromArrays, type SeriesData } from '../model/PlotTypes';
+import {
+  choroplethSeriesData,
+  copySeriesData,
+  ohlcSeriesDataFromArrays,
+  seriesDataFromArrays,
+  type SeriesData,
+} from '../model/PlotTypes';
+import { createRegionGeometry } from '../model/regionGeometry';
 import {
   applyDeltaToTransition,
   createTransition,
   interpolateTransition,
+  isTransitionable,
   resolveAnimationOptions,
   retargetTransition,
+  SeriesAnimator,
 } from './seriesAnimation';
 
 function columns(data: SeriesData): { x: number[]; y: number[] } {
@@ -120,4 +129,64 @@ it('retargets from where points are drawn, to arrive on the same schedule', () =
   expect(now[0]).toBeCloseTo(drawn[0]);
   expect(now[1]).toBeCloseTo(drawn[1]);
   expect(columns(interpolateTransition(moved, 1, frame())).y).toEqual([20, 10]);
+});
+
+it('moves every column of a bar, not only its close', () => {
+  const transition = createTransition(
+    ohlcSeriesDataFromArrays([0], [1], [2], [0], [1]),
+    ohlcSeriesDataFromArrays([0], [3], [6], [2], [5])
+  );
+  const frame = interpolateTransition(
+    transition,
+    0.5,
+    ohlcSeriesDataFromArrays([0], [0], [0], [0], [0])
+  );
+  expect(Array.from(frame.open ?? [])).toEqual([2]);
+  expect(Array.from(frame.high ?? [])).toEqual([4]);
+  expect(Array.from(frame.low ?? [])).toEqual([1]);
+  expect(Array.from(frame.y)).toEqual([3]);
+});
+
+it('only moves regions between values on the same outlines', () => {
+  const square = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+  ];
+  const geometry = createRegionGeometry([[[square]]]);
+  const other = createRegionGeometry([[[square]]]);
+  const before = choroplethSeriesData(geometry, [1]);
+  expect(isTransitionable(before, choroplethSeriesData(geometry, [5]))).toBe(
+    true
+  );
+  expect(isTransitionable(before, choroplethSeriesData(other, [5]))).toBe(
+    false
+  );
+});
+
+it('carries a series interrupted while moving on at speed', () => {
+  let now = 0;
+  const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+  const drawn = new Map<string, SeriesData>();
+  const animator = new SeriesAnimator(
+    (id, data) => drawn.set(id, copySeriesData(data)),
+    { duration: 100, maxPoints: 10 }
+  );
+  const at = (y: number) => seriesDataFromArrays([0], [y]);
+
+  animator.move('a', at(0), at(10));
+  now = 25;
+  animator.update(now);
+  // Eased in and out, it has barely left
+  expect(drawn.get('a')?.y[0]).toBeCloseTo(10 * 4 * 0.25 ** 3);
+
+  const from = drawn.get('a') ?? at(0);
+  animator.move('a', from, at(20));
+  now = 50;
+  animator.update(now);
+  // Interrupted, it carries on at speed
+  const moved = (drawn.get('a')?.y[0] ?? 0) - from.y[0];
+  expect(moved / (20 - from.y[0])).toBeCloseTo(1 - 0.75 ** 3);
+  nowSpy.mockRestore();
 });

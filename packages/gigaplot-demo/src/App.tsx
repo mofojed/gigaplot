@@ -125,6 +125,10 @@ export function App(): JSX.Element {
   );
   const [legendPosition, setLegendPosition] =
     useState<PlotLegendPosition>("overlay");
+  // By example, so each starts with its own choice
+  const [animateChoices, setAnimateChoices] = useState<Record<string, boolean>>(
+    {},
+  );
   const [fps, setFps] = useState<number | null>(null);
   const [firstFrameMs, setFirstFrameMs] = useState<number | null>(null);
   const [isWebGpuSupported, setIsWebGpuSupported] = useState<boolean | null>(
@@ -203,6 +207,11 @@ export function App(): JSX.Element {
     () => Array.from(new Set(sources)).filter(isStreamable),
     [sources],
   );
+
+  const isAnimated =
+    animateChoices[exampleId] ??
+    (example.animation != null && example.animation !== false);
+  const animation = isAnimated ? (example.animation ?? true) : false;
 
   const startedAtRef = useRef(0);
   const paintedRef = useRef(new Set<number>());
@@ -291,6 +300,7 @@ export function App(): JSX.Element {
           theme={example.theme}
           // eslint-disable-next-line react/jsx-props-no-spreading
           {...example.pie}
+          animation={animation}
           tooltip={tooltip.box || tooltip.markers}
           legendPosition={legendPosition}
           onRendererChanged={setActiveRenderer}
@@ -309,6 +319,7 @@ export function App(): JSX.Element {
           theme={example.theme}
           // eslint-disable-next-line react/jsx-props-no-spreading
           {...example.sankey}
+          animation={animation}
           tooltip={tooltip.box || tooltip.markers}
           onRendererChanged={setActiveRenderer}
           onFrame={() => handleFrame(index)}
@@ -327,6 +338,7 @@ export function App(): JSX.Element {
         showAxes={plot3d.showAxes}
         pointScaling={plot3d.pointScaling}
         depthFade={plot3d.depthFade}
+        animation={animation}
         tooltip={tooltip.box || tooltip.markers}
         legendPosition={legendPosition}
         rendererPreference={RENDERER_PREFERENCES[rendererChoice]}
@@ -349,7 +361,7 @@ export function App(): JSX.Element {
         legendPosition={legendPosition}
         wheel={example.wheel}
         initialViewport={example.initialViewport}
-        animation={example.animation}
+        animation={animation}
         xScale={example.plotScales?.[index]?.xScale}
         yScale={example.plotScales?.[index]?.yScale}
         rendererPreference={RENDERER_PREFERENCES[rendererChoice]}
@@ -489,6 +501,25 @@ export function App(): JSX.Element {
               </label>
             ))}
           </fieldset>
+        )}
+
+        {streamingSources.length > 0 && (
+          <label className="plot-demo-checkbox" htmlFor="animate-updates">
+            <input
+              id="animate-updates"
+              type="checkbox"
+              data-testid="toggle-animation"
+              checked={isAnimated}
+              onChange={(event) => {
+                const { checked } = event.target;
+                setAnimateChoices((choices) => ({
+                  ...choices,
+                  [exampleId]: checked,
+                }));
+              }}
+            />
+            Animate updates
+          </label>
         )}
 
         {streamingSources.length > 0 && (

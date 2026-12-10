@@ -107,6 +107,13 @@ from the UI, which is how fallback gets tested.
    and the rest) so deltas and downsamplers do not drop them.
 6. Hover: decide whether it snaps along x (`isSnappingSeriesType`) or needs a
    hit, and what the tooltip box lists for it.
+7. Animation: `SeriesAnimator` moves every numeric column in
+   `MOVING_COLUMNS` (`view/seriesAnimation.ts`), pairing points by index, so
+   a new column goes there too, and `isTransitionable` decides what data can
+   move to what. A type drawn by a view of its own, as pies and Sankey
+   diagrams are, tweens its layout by key instead: keep the layout last drawn,
+   start from it in `beforeSeriesDataChange`, and grow what is new from
+   nothing and shrink what is gone.
 
 3D series types (`scatter3d`, `line3d`) are drawn by `Plot3DView` with the 3D
 renderers in `defaultRenderer3DRegistry`, not by `PlotView`. A new one goes in

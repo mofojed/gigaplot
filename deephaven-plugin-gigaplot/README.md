@@ -244,7 +244,7 @@ symbols_plot = gp.line(by_sym, x="Timestamp", y=syms, title="Prices by symbol")
 
 ### Animated updates
 
-Pass `animation=True` to `line` or `scatter`, or to `layer`, to move points to their new positions when the table changes rather than jump, or a number for how long they take, in milliseconds. Points are paired by row, and scatter plots are downsampled in the table's row order so that each point keeps its place as the table ticks. Changes that arrive mid flight send points on from where they are, and while the plot follows its data the axes ease to their new ranges too. Zooming, panning, and resizing never animate, and rows appended to a growing table appear in place. Animation is off by default.
+Pass `animation=True` to any plot, or to `layer`, to move what is drawn to its new place when the table changes rather than jump, or a number for how long it takes, in milliseconds. Points, bars, and areas are paired by row, and move every column they are drawn from, such as a candle's open, high, low, and close, a gantt bar's start and end, or a choropleth region's color. Scatter plots are downsampled in the table's row order so that each point keeps its place as the table ticks. Pie slices are paired by name, and Sankey nodes and links by the names of their ends: what is new grows from nothing, and what is gone shrinks away. Changes that arrive mid flight send points on from where they are, and while the plot follows its data the axes ease to their new ranges too. Zooming, panning, and resizing never animate, and rows appended to a growing table appear in place. Animation is off by default.
 
 ```python
 from deephaven import empty_table, time_table

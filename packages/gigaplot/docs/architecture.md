@@ -119,16 +119,23 @@ whose viewport is following its data.
 
 ### Animated updates
 
-With the `animation` option, `scatter` and `line` series move to new data
-rather than jump. `PlotView` does this alone, so it works with every renderer:
-it keeps a `from` and `to` copy of each moving series, and on every frame
-hands the renderer positions eased between them with `setSeriesData`, until
-the last frame hands it `to` itself. Hover and the bar labels see the
-positions drawn, while home and the legend follow `to`.
+With the `animation` option, series move to new data rather than jump.
+`PlotView` and `Plot3DView` do this alone, so it works with every renderer: a
+`SeriesAnimator` (`view/seriesAnimation.ts`) keeps a `from` and `to` copy of
+each moving series, and on every frame hands the renderer positions eased
+between them with `setSeriesData`, until the last frame hands it `to` itself.
+Hover and the bar labels see the positions drawn, while home, the legend, and
+a 3D plot's box follow `to`.
 
-Points are paired by index, the same way deltas address them
-(`view/seriesAnimation.ts`). An `update` or `replace` moves points from where
-they are drawn now, even mid flight. `append` and `trimStart` alone move
+Points are paired by index, the same way deltas address them, and every
+column a point is drawn from moves: `x`, `y`, `z`, `xEnd`, `open`, `high`,
+`low`, `base`, and `value`. A choropleth's regions only change color, so its
+data moves only between values on the same `geometry`, by identity; new
+regions jump. An `update` or `replace` moves points from where they are drawn
+now, even mid flight. An animation that interrupts another eases out rather
+than in and out, so what is moving carries on at speed instead of stopping to
+start again, which under data that ticks faster than it moves would leave it
+ever further behind. `append` and `trimStart` alone move
 nothing, so they still go to the renderer as deltas, which keeps a rolling
 window as cheap as without animation. Points added appear where they end, and
 points removed go at once.
@@ -154,6 +161,15 @@ shown. Requests are made for the new home at once; only drawing and hover use
 the view in between, which `withDrawnView` swaps in around each frame. Any
 zoom, pan, or reset by the user ends the easing. A plot reports ready once its
 animations and easing end, as it does for fades.
+
+Pies and Sankey diagrams animate their layouts instead, in `PieView` and
+`SankeyView`, from the layout last drawn, which `CanvasChartView` asks them
+to keep with `beforeSeriesDataChange` just before a series' data changes.
+`tweenPieLayout` pairs slices by label and moves each one's share and place,
+then lays slices end to end in the order of their places, so the pie stays
+whole as slices change order. `tweenSankeyLayout` pairs nodes by label and
+links by the labels of their ends, and moves their positions and sizes. In
+both, what is new grows from nothing and what is gone shrinks away.
 
 ## Viewport following
 

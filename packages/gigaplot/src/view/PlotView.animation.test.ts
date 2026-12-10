@@ -248,8 +248,10 @@ it('draws data changed while zooming at once, since nothing lines up', async () 
   view.destroy();
 });
 
-it('ends a running animation before applying deltas it cannot animate', async () => {
-  const { view, renderer, source } = await createView();
+it('ends a running animation on its final data once it grows too long to move', async () => {
+  const { view, renderer, source } = await createView({
+    animation: { duration: DURATION, maxPoints: 3 },
+  });
   source.push([
     {
       type: 'update',
@@ -262,17 +264,10 @@ it('ends a running animation before applying deltas it cannot animate', async ()
   await animationFrame();
   expect(drawnY(renderer)).toEqual([5, 0, 0]);
 
-  // An area does not animate, so its deltas go straight to the renderer
-  const descriptor = (await source.getShape()).series[0];
-  source.pushShape({ series: [{ ...descriptor, type: 'area' }] });
-  const append: SeriesDelta = {
-    type: 'append',
-    seriesId: 'a',
-    data: seriesDataFromArrays([3], [1]),
-  };
-  source.push([append]);
-  expect(drawnY(renderer)).toEqual([10, 0, 0]);
-  expect(renderer.applyDeltas).toHaveBeenCalledWith([append]);
+  source.push([
+    { type: 'append', seriesId: 'a', data: seriesDataFromArrays([3], [1]) },
+  ]);
+  expect(drawnY(renderer)).toEqual([10, 0, 0, 1]);
   view.destroy();
 });
 

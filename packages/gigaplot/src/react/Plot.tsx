@@ -75,8 +75,8 @@ export interface PlotProps {
    */
   aspectRatio?: number;
   /**
-   * Moves the points of `scatter` and `line` series to their new positions
-   * when the source's data changes. `true` animates with the defaults, and an
+   * Moves series to their new positions, sizes, and colors when the source's
+   * data changes. `true` animates with the defaults, and an
    * object changes only the parts it sets. Defaults to false. Changing it
    * does not recreate the plot.
    */

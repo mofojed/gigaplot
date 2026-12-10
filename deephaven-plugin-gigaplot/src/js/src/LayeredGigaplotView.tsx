@@ -16,6 +16,7 @@ import {
   type PlotWheelBehavior,
 } from "gigaplot";
 import ChoroplethTableSource from "./ChoroplethTableSource";
+import { useAnimationOptions, type AnimationProp } from "./animationOptions";
 import DownsamplingIndicator from "./DownsamplingIndicator";
 import TableDataSource, {
   type InstantFormatterFactory,
@@ -120,10 +121,10 @@ export interface LayeredGigaplotViewProps {
   /** What the mouse wheel does: zoom, the default, or pan, which scrolls. */
   wheel?: PlotWheelBehavior | null;
   /**
-   * Moves scatter and line points to their new positions when the table
-   * changes: true for the default duration, or the duration in milliseconds.
+   * Moves each layer to its new place when its table changes: true for the
+   * default duration, or the duration in milliseconds.
    */
-  animation?: boolean | number | null;
+  animation?: AnimationProp;
 }
 
 /** What a layer's source is made from, which recreates it when it changes. */
@@ -351,13 +352,7 @@ export function LayeredGigaplotView({
     () => getTooltipOptions(JSON.parse(tooltipKey) as TooltipProp),
     [tooltipKey],
   );
-  const animationOptions = useMemo(
-    () =>
-      typeof animation === "number"
-        ? { duration: animation }
-        : (animation ?? undefined),
-    [animation],
-  );
+  const animationOptions = useAnimationOptions(animation);
   const handleError = useCallback((e: unknown) => setError(e), []);
 
   return (

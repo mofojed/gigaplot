@@ -13,10 +13,12 @@ import {
 } from './SankeyHoverPainter';
 import { SankeyPainter, type DrawnSankey } from './SankeyPainter';
 import { formatPieValue } from './pieLayout';
+import { easeInOutCubic, easeOutCubic, type Easing } from './seriesAnimation';
 import {
   findSankeyLink,
   findSankeyNode,
   layoutSankey,
+  tweenSankeyLayout,
   type SankeyLayout,
   type SankeyNodeAlign,
 } from './sankeyLayout';
@@ -65,13 +67,23 @@ export class SankeyView extends CanvasChartView<SankeyHover> {
   /** The last layout of each series, which the next starts from. */
   private layouts = new Map<string, SankeyLayout>();
 
+  /** Each diagram as last drawn, which an animation starts from. */
+  private drawnLayouts = new Map<string, SankeyLayout>();
+
+  /** Diagrams moving to new data: where each started, and when. */
+  private tweens = new Map<
+    string,
+    { from: SankeyLayout; start: number; ease: Easing }
+  >();
+
   constructor(
     container: HTMLElement,
     source: PlotDataSource,
     options: SankeyViewOptions = {}
   ) {
-    const { theme, followCssTheme, tooltip, ...sankeyOptions } = options;
-    super(container, source, { theme, followCssTheme, tooltip });
+    const { theme, followCssTheme, tooltip, animation, ...sankeyOptions } =
+      options;
+    super(container, source, { theme, followCssTheme, tooltip, animation });
     this.sankeyOptions = sankeyOptions;
     this.sankeyPainter = new SankeyPainter(this.createLayer('data'));
     this.hoverPainter = new SankeyHoverPainter(this.createLayer('hover'));
@@ -101,8 +113,51 @@ export class SankeyView extends CanvasChartView<SankeyHover> {
     this.invalidate();
   }
 
+  protected beforeSeriesDataChange(seriesId: string): void {
+    const drawn = this.drawnLayouts.get(seriesId);
+    if (this.animation != null && drawn != null && drawn.nodes.length > 0) {
+      this.tweens.set(seriesId, {
+        from: drawn,
+        start: performance.now(),
+        // A diagram interrupted while moving carries on at speed
+        ease: this.tweens.has(seriesId) ? easeOutCubic : easeInOutCubic,
+      });
+    }
+  }
+
+  protected getRemainingAnimationMs(now: number): number {
+    let remaining = 0;
+    const duration = this.animation?.duration ?? 0;
+    this.tweens.forEach(({ start }) => {
+      remaining = Math.max(remaining, start + duration - now);
+    });
+    return remaining;
+  }
+
+  /** A diagram as it is drawn now, partway to its data if moving. */
+  private getDrawnLayout(
+    id: string,
+    layout: SankeyLayout,
+    now: number
+  ): SankeyLayout {
+    const tween = this.tweens.get(id);
+    if (tween == null) {
+      return layout;
+    }
+    const progress =
+      this.animation != null
+        ? (now - tween.start) / this.animation.duration
+        : 1;
+    if (progress >= 1) {
+      this.tweens.delete(id);
+      return layout;
+    }
+    return tweenSankeyLayout(tween.from, layout, tween.ease(progress));
+  }
+
   /** Lays out a diagram per series side by side, with their names above when there are several. */
   private layOutDiagrams(): DrawnSankey[] {
+    const now = performance.now();
     const { theme, width, height } = this;
     const series = this.getChartSeries();
     const isTitled = series.length > 1;
@@ -117,13 +172,15 @@ export class SankeyView extends CanvasChartView<SankeyHover> {
         width: Math.max(0, cellWidth - padding * 2),
         height: Math.max(0, height - titleHeight - padding * 2),
       };
-      const layout = layoutSankey(this.data.get(descriptor.id), area, {
+      const target = layoutSankey(this.data.get(descriptor.id), area, {
         nodeAlign: this.sankeyOptions.nodeAlign,
         nodeWidth: theme.sankeyNodeWidth,
         nodePadding: theme.sankeyNodePadding,
         previous: this.layouts.get(descriptor.id),
       });
-      this.layouts.set(descriptor.id, layout);
+      this.layouts.set(descriptor.id, target);
+      const layout = this.getDrawnLayout(descriptor.id, target, now);
+      this.drawnLayouts.set(descriptor.id, layout);
       const nodeColors = descriptor.style?.nodeColors;
       const colors = layout.nodes.map(({ label }) =>
         this.getNamedColor(label, nodeColors)
@@ -158,6 +215,8 @@ export class SankeyView extends CanvasChartView<SankeyHover> {
     this.layouts.forEach((_layout, id) => {
       if (!ids.has(id)) {
         this.layouts.delete(id);
+        this.drawnLayouts.delete(id);
+        this.tweens.delete(id);
       }
     });
     this.sankeyPainter.paint({

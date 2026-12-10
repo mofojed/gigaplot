@@ -7,6 +7,7 @@ import type { PlotThemeOverrides } from '../theme/PlotTheme';
 import type { PlotLegendPosition } from '../view/LegendPainter';
 import { Plot3DView, type Plot3DPointScaling } from '../view/Plot3DView';
 import type { Plot3DHoverPoint } from '../view/hover3d';
+import type { PlotAnimationOptions } from '../view/seriesAnimation';
 
 export interface Plot3DProps {
   /** A source of `scatter3d` and `line3d` series. */
@@ -38,6 +39,12 @@ export interface Plot3DProps {
   pointScaling?: Plot3DPointScaling;
   /** How much the farthest data fades, from 0 to 1. Defaults to 0. */
   depthFade?: number;
+  /**
+   * Moves points to their new positions when the source's data changes.
+   * `true` animates with the defaults. Defaults to false. Changing it does
+   * not recreate the plot.
+   */
+  animation?: boolean | PlotAnimationOptions;
   className?: string;
   style?: CSSProperties;
   onRendererChanged?: (name: string) => void;
@@ -69,6 +76,7 @@ export function Plot3D({
   showAxes,
   pointScaling,
   depthFade,
+  animation,
   className,
   style,
   onRendererChanged,
@@ -102,6 +110,8 @@ export function Plot3D({
   tooltipRef.current = tooltip;
   const legendPositionRef = useRef(legendPosition);
   legendPositionRef.current = legendPosition;
+  const animationRef = useRef(animation);
+  animationRef.current = animation;
 
   const hasHoverListener = onHover != null;
 
@@ -123,6 +133,7 @@ export function Plot3D({
         showAxes,
         pointScaling,
         depthFade,
+        animation: animationRef.current,
       });
       plotView.addEventListener('rendererchanged', ({ name }) =>
         callbacksRef.current.onRendererChanged?.(name)
@@ -176,6 +187,13 @@ export function Plot3D({
       view?.setTooltip(tooltip);
     },
     [view, tooltip]
+  );
+
+  useEffect(
+    function applyAnimation() {
+      view?.setAnimation(animation);
+    },
+    [view, animation]
   );
 
   useEffect(

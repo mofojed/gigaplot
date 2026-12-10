@@ -20,6 +20,11 @@ import {
   type PlotThemeOverrides,
 } from '../theme/PlotTheme';
 import { observeThemeChanges } from '../theme/observeThemeChanges';
+import {
+  resolveAnimationOptions,
+  type PlotAnimationOptions,
+  type ResolvedAnimationOptions,
+} from './seriesAnimation';
 
 const log = Log.module('CanvasChartView');
 
@@ -44,6 +49,12 @@ export interface CanvasChartViewOptions {
   followCssTheme?: boolean;
   /** Highlights what is under the cursor and lists its values. Defaults to true. */
   tooltip?: boolean;
+  /**
+   * Moves shapes to their new sizes and places when the data changes, by
+   * name: what is new grows from nothing, and what is gone shrinks away.
+   * `true` animates with the defaults. Defaults to false.
+   */
+  animation?: boolean | PlotAnimationOptions;
 }
 
 export interface CanvasChartViewEventMap<THover> {
@@ -103,6 +114,11 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
 
   protected tooltip: boolean;
 
+  /** `undefined` while animation is off. */
+  protected animation: ResolvedAnimationOptions | undefined;
+
+  private idleTimeout: ReturnType<typeof setTimeout> | undefined;
+
   private pointer: { x: number; y: number } | undefined;
 
   private hover: THover | undefined;
@@ -127,13 +143,26 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
 
   private isDestroyed = false;
 
+  /**
+   * Called just before a series' data changes, so a subclass can keep what
+   * it draws now to animate from.
+   */
+  // eslint-disable-next-line class-methods-use-this, @typescript-eslint/no-unused-vars
+  protected beforeSeriesDataChange(seriesId: string): void {}
+
+  /** Milliseconds until whatever is animating has arrived. */
+  // eslint-disable-next-line class-methods-use-this, @typescript-eslint/no-unused-vars
+  protected getRemainingAnimationMs(now: number): number {
+    return 0;
+  }
+
   /** Names the chart in errors, such as "pie". */
   protected abstract readonly chartName: string;
 
   constructor(
     container: HTMLElement,
     source: PlotDataSource,
-    { theme, followCssTheme, tooltip }: CanvasChartViewOptions = {}
+    { theme, followCssTheme, tooltip, animation }: CanvasChartViewOptions = {}
   ) {
     super();
     this.container = container;
@@ -141,6 +170,7 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
     this.themeOverrides = theme;
     this.theme = createPlotThemeFromElement(container, theme);
     this.tooltip = tooltip !== false;
+    this.animation = resolveAnimationOptions(animation);
 
     this.container.style.position = 'relative';
     this.container.setAttribute('data-dh-plot-status', 'loading');
@@ -332,6 +362,15 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
     return getSeriesColor(this.theme, index);
   }
 
+  /**
+   * Changes how shapes move when the data changes. See
+   * {@link CanvasChartViewOptions.animation}.
+   */
+  setAnimation(animation: boolean | PlotAnimationOptions | undefined): void {
+    this.animation = resolveAnimationOptions(animation);
+    this.invalidate();
+  }
+
   setTooltip(tooltip: boolean | undefined): void {
     this.tooltip = tooltip !== false;
     this.invalidateHover();
@@ -404,6 +443,9 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
       if (this.isInitialized && this.width > 0 && this.height > 0) {
         this.paintData();
         this.emit('frame', {});
+        if (this.getRemainingAnimationMs(performance.now()) > 0) {
+          this.invalidate();
+        }
       }
     }
     if (isHoverDirty) {
@@ -466,6 +508,7 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
       };
       const result = await this.source.requestSeriesData(request);
       if (revision === this.requestRevision && !this.isDestroyed) {
+        this.beforeSeriesDataChange(descriptor.id);
         this.complete.set(descriptor.id, result.complete);
         // Sources may return their own arrays, which deltas must not touch
         this.data.set(descriptor.id, copySeriesData(result.data));
@@ -486,11 +529,32 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
       })
       .finally(() => {
         this.pendingRequests -= 1;
-        if (this.pendingRequests === 0 && !this.isDestroyed) {
-          this.container.setAttribute('data-dh-plot-status', 'ready');
-          this.emit('idle', {});
-        }
+        this.reportIdleWhenSettled();
       });
+  }
+
+  /**
+   * Reports the chart ready once no requests are outstanding and nothing is
+   * still animating, so a ready chart shows its final data.
+   */
+  private reportIdleWhenSettled(): void {
+    if (this.idleTimeout != null) {
+      clearTimeout(this.idleTimeout);
+      this.idleTimeout = undefined;
+    }
+    if (this.pendingRequests !== 0 || this.isDestroyed) {
+      return;
+    }
+    const remaining = this.getRemainingAnimationMs(performance.now());
+    if (remaining > 0) {
+      this.idleTimeout = setTimeout(() => {
+        this.idleTimeout = undefined;
+        this.reportIdleWhenSettled();
+      }, remaining);
+      return;
+    }
+    this.container.setAttribute('data-dh-plot-status', 'ready');
+    this.emit('idle', {});
   }
 
   private handleShapeChanged({ shape }: { shape: PlotShape }): void {
@@ -532,6 +596,7 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
         isStale = true;
         return;
       }
+      this.beforeSeriesDataChange(delta.seriesId);
       this.data.set(
         delta.seriesId,
         delta.type === 'replace'
@@ -578,6 +643,10 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
     if (this.requestTimeout != null) {
       clearTimeout(this.requestTimeout);
       this.requestTimeout = undefined;
+    }
+    if (this.idleTimeout != null) {
+      clearTimeout(this.idleTimeout);
+      this.idleTimeout = undefined;
     }
     this.resizeObserver?.disconnect();
     this.container.removeEventListener('pointermove', this.handlePointerMove);

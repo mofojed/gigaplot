@@ -707,3 +707,104 @@ export function findSankeyLink(
   }
   return -1;
 }
+
+/**
+ * A diagram `t` of the way from `from` to `to`, from 0 to 1, matching nodes
+ * by label and links by the labels of their ends. Nodes and links that are
+ * new grow from nothing about their middles, and those that are gone shrink
+ * to nothing, staying until `t` reaches 1.
+ */
+export function tweenSankeyLayout(
+  from: SankeyLayout,
+  to: SankeyLayout,
+  t: number
+): SankeyLayout {
+  const lerp = (a: number, b: number): number => a + (b - a) * t;
+  const flat = <T extends { y0: number; y1: number }>(item: T): T => {
+    const middle = (item.y0 + item.y1) / 2;
+    return { ...item, y0: middle, y1: middle };
+  };
+  const nodeOf = (a: SankeyNodeLayout, b: SankeyNodeLayout) => ({
+    label: b.label,
+    valueIn: lerp(a.valueIn, b.valueIn),
+    valueOut: lerp(a.valueOut, b.valueOut),
+    value: lerp(a.value, b.value),
+    column: b.column,
+    x0: lerp(a.x0, b.x0),
+    x1: lerp(a.x1, b.x1),
+    y0: lerp(a.y0, b.y0),
+    y1: lerp(a.y1, b.y1),
+    linksIn: [] as number[],
+    linksOut: [] as number[],
+  });
+  const emptyNode = (node: SankeyNodeLayout): SankeyNodeLayout => ({
+    ...flat(node),
+    valueIn: 0,
+    valueOut: 0,
+    value: 0,
+  });
+  const emptyLink = (link: SankeyLinkLayout): SankeyLinkLayout => ({
+    ...link,
+    value: 0,
+    width: 0,
+  });
+  const linkOf = (
+    a: SankeyLinkLayout,
+    b: SankeyLinkLayout,
+    source: number,
+    target: number
+  ): SankeyLinkLayout => ({
+    source,
+    target,
+    value: lerp(a.value, b.value),
+    width: lerp(a.width, b.width),
+    x0: lerp(a.x0, b.x0),
+    y0: lerp(a.y0, b.y0),
+    x1: lerp(a.x1, b.x1),
+    y1: lerp(a.y1, b.y1),
+  });
+  const key = (layout: SankeyLayout, link: SankeyLinkLayout): string =>
+    `${layout.nodes[link.source].label}\u0000${layout.nodes[link.target].label}`;
+
+  const fromNodes = new Map(from.nodes.map(node => [node.label, node]));
+  const nodes = to.nodes.map(node =>
+    nodeOf(fromNodes.get(node.label) ?? emptyNode(node), node)
+  );
+  const indexes = new Map(nodes.map((node, i) => [node.label, i]));
+  from.nodes.forEach(node => {
+    if (!indexes.has(node.label)) {
+      indexes.set(node.label, nodes.length);
+      nodes.push(nodeOf(node, emptyNode(node)));
+    }
+  });
+  const indexOf = (layout: SankeyLayout, node: number): number =>
+    indexes.get(layout.nodes[node].label) ?? 0;
+
+  const fromLinks = new Map(from.links.map(link => [key(from, link), link]));
+  const toKeys = new Set(to.links.map(link => key(to, link)));
+  const links = to.links.map(link =>
+    linkOf(
+      fromLinks.get(key(to, link)) ?? emptyLink(link),
+      link,
+      indexOf(to, link.source),
+      indexOf(to, link.target)
+    )
+  );
+  from.links.forEach(link => {
+    if (!toKeys.has(key(from, link))) {
+      links.push(
+        linkOf(
+          link,
+          emptyLink(link),
+          indexOf(from, link.source),
+          indexOf(from, link.target)
+        )
+      );
+    }
+  });
+  links.forEach((link, i) => {
+    nodes[link.source].linksOut.push(i);
+    nodes[link.target].linksIn.push(i);
+  });
+  return { nodes, links, cyclicLinks: to.cyclicLinks };
+}
