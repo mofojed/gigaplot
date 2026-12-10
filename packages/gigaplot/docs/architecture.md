@@ -135,14 +135,25 @@ points removed go at once.
 
 A series whose data was downsampled, such as one from the Deephaven plugin,
 gets a fresh request on every change instead of deltas. Only requests made
-because the data changed animate, and only while the user has not moved the
-viewport or the plot area has not resized since the data drawn was asked for,
-since points of data for another view pair with nothing on screen. Nor does a
-`datachanged` a source marks `resampled`, such as the plugin's table
-downsampled again for a new viewport. Requests for a new viewport or size, and
-finer data filling in while zooming, are drawn at once. Series longer than
-`maxPoints` always jump, since every frame uploads the whole series. A plot
-reports ready once its animations end, as it does for fades.
+because the data changed start an animation, and only while the user has not
+zoomed or panned since the data drawn was asked for, since points of data for
+another view pair with nothing on screen. Nor does a `datachanged` a source
+marks `resampled`, such as the plugin's table downsampled again for a new
+viewport. Data that arrives for a series already moving, in the same view,
+retargets it instead (`retargetTransition`): each point's start is moved so it
+stays where it is drawn, and it curves to its new end by the time it was to
+arrive, so data reduced again for the same positions changes nothing. Finer
+data the plot asked for while following its own data does not fade in over
+stale data as it does while zooming, which would draw new points where they
+land. Data for a viewport the user moved to is drawn at once. Series longer
+than `maxPoints` always jump, since every frame uploads the whole series.
+
+While a plot follows its data, its axes ease to each new home over the same
+duration rather than jumping, as do the ranges of linked axes, once data is
+shown. Requests are made for the new home at once; only drawing and hover use
+the view in between, which `withDrawnView` swaps in around each frame. Any
+zoom, pan, or reset by the user ends the easing. A plot reports ready once its
+animations and easing end, as it does for fades.
 
 ## Viewport following
 

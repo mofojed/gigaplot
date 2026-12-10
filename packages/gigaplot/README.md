@@ -242,8 +242,10 @@ new positions when the source's data changes, rather than jump there:
 <Plot source={source} animation={{ duration: 600 }} />
 ```
 
-Points are paired by index. Points added appear in place, and zooming,
-panning, and resizing never animate. Series of more than `maxPoints`, 100,000
+Points are paired by index. Points added appear in place, data that arrives
+mid flight sends points on from where they are, and while the plot follows
+its data the axes ease to their new ranges too. Zooming, panning, and resizing
+never animate. Series of more than `maxPoints`, 100,000
 by default, jump, since every frame uploads the whole series. Animation is off
 by default. See [docs/architecture.md](docs/architecture.md#animated-updates).
 

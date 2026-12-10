@@ -4,6 +4,7 @@ import {
   createTransition,
   interpolateTransition,
   resolveAnimationOptions,
+  retargetTransition,
 } from './seriesAnimation';
 
 function columns(data: SeriesData): { x: number[]; y: number[] } {
@@ -92,4 +93,31 @@ it('jumps points that start or end in a gap', () => {
     seriesDataFromArrays([0, 0], [0, 0])
   );
   expect(columns(frame).y).toEqual([10, Number.NaN]);
+});
+
+it('retargets from where points are drawn, to arrive on the same schedule', () => {
+  const transition = createTransition(
+    seriesDataFromArrays([0, 1], [0, 0]),
+    seriesDataFromArrays([0, 1], [10, 10])
+  );
+  const frame = () => seriesDataFromArrays([0, 0], [0, 0]);
+  const drawn = columns(interpolateTransition(transition, 0.25, frame())).y;
+
+  // The same end changes nothing
+  const same = retargetTransition(
+    transition,
+    0.25,
+    seriesDataFromArrays([0, 1], [10, 10])
+  );
+  expect(columns(same.from).y).toEqual([0, 0]);
+
+  const moved = retargetTransition(
+    transition,
+    0.25,
+    seriesDataFromArrays([0, 1], [20, 10])
+  );
+  const now = columns(interpolateTransition(moved, 0.25, frame())).y;
+  expect(now[0]).toBeCloseTo(drawn[0]);
+  expect(now[1]).toBeCloseTo(drawn[1]);
+  expect(columns(interpolateTransition(moved, 1, frame())).y).toEqual([20, 10]);
 });

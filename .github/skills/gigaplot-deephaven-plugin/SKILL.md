@@ -61,6 +61,11 @@ a cold page. Any fix in this area must hold for every order.
   the plot's `animation` from sliding points between two reductions. A new
   table for the same params, such as a filter changing, is a real change and
   is not marked.
+- `downsample_scatter` keeps each cell's first row key (`AggFirstRowKey`,
+  built through jpy, since Python's `agg` has none) and sorts by it, so its
+  rows stay in the source's order as points move between cells. Animation
+  pairs points by index, and `first_by` alone orders cells by when they were
+  first filled, which a ticking table shuffles.
 - Python never puts client values into formulas unchecked. `_parse_viewport`
   keeps only known keys, as floats, and Instant origins as exact ints.
 - Instant columns are plotted as nanoseconds since a per axis origin. The

@@ -244,7 +244,7 @@ symbols_plot = gp.line(by_sym, x="Timestamp", y=syms, title="Prices by symbol")
 
 ### Animated updates
 
-Pass `animation=True` to `line` or `scatter`, or to `layer`, to move points to their new positions when the table changes rather than jump, or a number for how long they take, in milliseconds. Points are paired by row. Zooming, panning, resizing, and a table downsampled again for a new viewport never animate, and rows appended to a growing table appear in place. Animation is off by default.
+Pass `animation=True` to `line` or `scatter`, or to `layer`, to move points to their new positions when the table changes rather than jump, or a number for how long they take, in milliseconds. Points are paired by row, and scatter plots are downsampled in the table's row order so that each point keeps its place as the table ticks. Changes that arrive mid flight send points on from where they are, and while the plot follows its data the axes ease to their new ranges too. Zooming, panning, and resizing never animate, and rows appended to a growing table appear in place. Animation is off by default.
 
 ```python
 from deephaven import empty_table, time_table
@@ -741,7 +741,7 @@ Each plot keeps its viewport in `deephaven.ui` state. The client reports the vie
 3. `downsample` filters the table to the range and aggregates it per bin:
    - Lines keep the first, minimum, maximum, and last value in each bin, with bins at most a pixel wide. This draws the same line as every point would.
    - Areas are downsampled like lines. Stacked areas are summed first, so each column holds the running total, and every total keeps the same rows, so each area meets the one below it exactly.
-   - Scatter keeps one point per grid cell of up to 3 pixels, so dense regions send far fewer rows than points.
+   - Scatter keeps one point per grid cell of up to 3 pixels, so dense regions send far fewer rows than points. The points kept are in the table's row order, so each keeps its place as the table ticks.
    - OHLC and candlestick bars are resampled into one bar per bin of 4 to 8 pixels, with the first open, highest high, lowest low, and last close.
    - Gantt bars are binned by pixel row and the pixel column they start in, keeping the earliest start and latest end of each bin, then bins in a row that overlap or come within half a pixel are merged into one bar, so a busy row is a handful of bars however many it holds.
 4. The client keeps drawing the old table until the new one has data, then swaps it in. A small "Downsampling…" status with a spinner shows in the bottom right of the plot while it waits.

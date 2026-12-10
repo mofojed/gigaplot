@@ -22,8 +22,10 @@ from __future__ import annotations
 import math
 from typing import Callable, Literal, Sequence, TypedDict
 
+import jpy
 from deephaven import agg, merge
 from deephaven import updateby as uby
+from deephaven.agg import Aggregation
 from deephaven.table import Table
 
 from .scales import Scale
@@ -281,7 +283,7 @@ def downsample_scatter(
             calendar.
 
     Returns:
-        A table with the x and y columns.
+        A table with the x and y columns, its rows in the source's order.
     """
     ys = _as_list(y)
     _check_bin("x_bin", x_bin)
@@ -311,6 +313,12 @@ def downsample_scatter(
         )
 
     keys = ["__BinX"] + [f"__BinY{i}" for i in range(len(ys))]
+    # Python's agg module has no first row key, so it is built in Java
+    first_row_key = Aggregation(
+        j_aggregation=jpy.get_type("io.deephaven.api.agg.Aggregation").AggFirstRowKey(
+            "__Row"
+        )
+    )
     binned = _bin_rows(
         _range_filter(table, x, x_range, x_origin),
         x,
@@ -319,9 +327,14 @@ def downsample_scatter(
         x_scale,
         name="__BinX",
     )
+    # Cells come out in the order they were first filled, which a ticking
+    # table shuffles as points move between them. Sorting by the source row
+    # keeps each point at the same index, which plots animating their points
+    # pair them by, and draws points over each other as the source does.
     return (
         binned.update_view([f"__BinY{i} = {y_cell(c)}" for i, c in enumerate(ys)])
-        .first_by(keys)
+        .agg_by([first_row_key, agg.first(list(dict.fromkeys([x] + ys)))], by=keys)
+        .sort("__Row")
         .view([x] + ys)
     )
 

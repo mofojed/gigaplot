@@ -3,6 +3,7 @@ import {
   copySeriesData,
   createSeriesDataLike,
   trimSeriesData,
+  type Bounds,
   type PlotSeriesType,
   type SeriesData,
   type SeriesDelta,
@@ -151,4 +152,68 @@ export function interpolateTransition(
   // eslint-disable-next-line no-param-reassign -- writes into the frame buffer
   target.length = length;
   return target;
+}
+
+/**
+ * Points this close to the end of a transition are put on their new end,
+ * since the start that keeps them in place grows without bound.
+ */
+const RETARGET_MIN_REMAINING = 1e-6;
+
+/**
+ * Sends a transition `progress` of the way through to new data, `to`, on the
+ * same schedule. Each point's start is moved so the point is still where it
+ * is drawn now, so nothing jumps, and it curves to its new end by the time
+ * the transition was to end. Data the same as the transition's end leaves it
+ * as it was.
+ */
+export function retargetTransition(
+  transition: SeriesTransition,
+  progress: number,
+  to: SeriesData
+): SeriesTransition {
+  const clamped = Math.min(Math.max(progress, 0), 1);
+  const eased = easeInOutCubic(clamped);
+  const remaining = 1 - eased;
+  const drawn = interpolateTransition(
+    transition,
+    clamped,
+    copySeriesData(transition.to)
+  );
+  const next = copySeriesData(to);
+  const from = copySeriesData(next);
+  const count = Math.min(drawn.length, next.length);
+  if (remaining > RETARGET_MIN_REMAINING) {
+    for (let i = 0; i < count; i += 1) {
+      const x = drawn.x[i];
+      const y = drawn.y[i];
+      if (
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        Number.isFinite(next.x[i]) &&
+        Number.isFinite(next.y[i])
+      ) {
+        from.x[i] = (x - eased * next.x[i]) / remaining;
+        from.y[i] = (y - eased * next.y[i]) / remaining;
+      }
+    }
+  }
+  return { from, to: next };
+}
+
+/** Bounds `progress` of the way from `from` to `to`, eased like points. */
+export function interpolateBounds(
+  from: Bounds,
+  to: Bounds,
+  progress: number
+): Bounds {
+  const t = easeInOutCubic(Math.min(Math.max(progress, 0), 1));
+  const lerp = (a: number, b: number): number =>
+    Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * t : b;
+  return {
+    xMin: lerp(from.xMin, to.xMin),
+    xMax: lerp(from.xMax, to.xMax),
+    yMin: lerp(from.yMin, to.yMin),
+    yMax: lerp(from.yMax, to.yMax),
+  };
 }

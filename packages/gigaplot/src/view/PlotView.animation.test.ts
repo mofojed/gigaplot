@@ -67,6 +67,9 @@ function makeRenderer(): PlotRenderer {
       });
     }),
     getSeriesData: jest.fn((id: string) => data.get(id)),
+    setSeriesResolution: jest.fn(),
+    retainSeriesData: jest.fn(),
+    setRetainedSeriesOpacity: jest.fn(),
     applyDeltas: jest.fn(),
     setViewport: jest.fn(),
     setTheme: jest.fn(),
@@ -287,4 +290,141 @@ it('draws data that was only resampled at once', async () => {
   complete.source.change(seriesDataFromArrays([0, 1, 2], [4, 4, 4]), true);
   expect(complete.renderer.applyDeltas).toHaveBeenCalled();
   complete.view.destroy();
+});
+
+it('carries a moving series on to data resampled while it moves', async () => {
+  const { view, renderer, source } = await createView({}, false);
+  source.change(seriesDataFromArrays([0, 1, 2], [10, 10, 10]));
+  await nextTask();
+  await nextTask();
+  now += DURATION / 2;
+  await animationFrame();
+  expect(drawnY(renderer)).toEqual([5, 5, 5]);
+
+  // The same data, reduced again, keeps it on course
+  source.change(seriesDataFromArrays([0, 1, 2], [10, 10, 10]), true);
+  await nextTask();
+  await nextTask();
+  expect(drawnY(renderer)).toEqual([5, 5, 5]);
+
+  // Other data sends it there instead, from where it is, by the same end
+  source.change(seriesDataFromArrays([0, 1, 2], [20, 10, 10]), true);
+  await nextTask();
+  await nextTask();
+  expect(drawnY(renderer)).toEqual([5, 5, 5]);
+  now += DURATION / 4;
+  await animationFrame();
+  const [first, second] = drawnY(renderer);
+  expect(first).toBeGreaterThan(second);
+  expect(first).toBeLessThan(20);
+  now += DURATION / 4;
+  await animationFrame();
+  expect(drawnY(renderer)).toEqual([20, 10, 10]);
+  view.destroy();
+});
+
+it('carries a moving series on through resampled deltas', async () => {
+  const { view, renderer, source } = await createView();
+  source.push([
+    {
+      type: 'update',
+      seriesId: 'a',
+      offset: 0,
+      data: seriesDataFromArrays([0], [10]),
+    },
+  ]);
+  now += DURATION / 2;
+  await animationFrame();
+  expect(drawnY(renderer)).toEqual([5, 0, 0]);
+
+  source.change(seriesDataFromArrays([0, 1, 2], [10, 0, 0]), true);
+  expect(renderer.applyDeltas).not.toHaveBeenCalled();
+  expect(drawnY(renderer)).toEqual([5, 0, 0]);
+  now += DURATION / 2;
+  await animationFrame();
+  expect(drawnY(renderer)).toEqual([10, 0, 0]);
+  view.destroy();
+});
+
+it('animates a data change while the plot area resizes, as tick labels widen', async () => {
+  const { view, renderer, source } = await createView({}, false);
+
+  source.change(seriesDataFromArrays([0, 1, 2], [10, 10, 10]));
+  view.setSize(780, 600);
+  await nextTask();
+  await nextTask();
+  expect(drawnY(renderer)).toEqual([0, 0, 0]);
+  now += DURATION / 2;
+  await animationFrame();
+  expect(drawnY(renderer)).toEqual([5, 5, 5]);
+  view.destroy();
+});
+
+it('keeps moving, not fading, when the plot narrows to follow its data', async () => {
+  const { view, renderer, source } = await createView({}, false);
+  source.change(seriesDataFromArrays([0, 1, 2], [10, 10, 10]));
+  await nextTask();
+  await nextTask();
+  now += DURATION / 2;
+  await animationFrame();
+  expect(drawnY(renderer)).toEqual([5, 5, 5]);
+
+  // Narrower bounds move home in, and finer data is asked for
+  source.pushShape({ bounds: { xMin: 0, xMax: 1, yMin: 0, yMax: 10 } });
+  await nextTask();
+  await nextTask();
+  expect(renderer.retainSeriesData).not.toHaveBeenCalled();
+  expect(drawnY(renderer)).toEqual([5, 5, 5]);
+  now += DURATION / 2;
+  await animationFrame();
+  expect(drawnY(renderer)).toEqual([10, 10, 10]);
+  view.destroy();
+});
+
+describe('following data', () => {
+  function drawnViewport(renderer: PlotRenderer): Bounds {
+    const { calls } = (renderer.setViewport as jest.Mock).mock;
+    return calls[calls.length - 1][0];
+  }
+
+  it('eases the axes to new bounds, while asking for data at the new ones', async () => {
+    const { view, renderer, source } = await createView();
+    const home = view.getViewport();
+    // Drawn from the start, since nothing was shown to ease from
+    expect(drawnViewport(renderer)).toEqual(home);
+
+    source.pushShape({ bounds: { xMin: 0, xMax: 4, yMin: 0, yMax: 0 } });
+    const target = view.getViewport();
+    expect(target.xMax).toBeGreaterThan(home.xMax);
+    now += DURATION / 2;
+    await animationFrame();
+    const halfway = drawnViewport(renderer);
+    expect(halfway.xMax).toBeCloseTo((home.xMax + target.xMax) / 2);
+
+    now += DURATION;
+    await animationFrame();
+    expect(drawnViewport(renderer)).toEqual(target);
+    view.destroy();
+  });
+
+  it('stops easing once the user moves the plot', async () => {
+    const { view, renderer, source } = await createView();
+    source.pushShape({ bounds: { xMin: 0, xMax: 4, yMin: 0, yMax: 0 } });
+    now += DURATION / 4;
+    await animationFrame();
+
+    const chosen = { xMin: 1, xMax: 2, yMin: -1, yMax: 1 };
+    view.setViewport(chosen);
+    await animationFrame();
+    expect(drawnViewport(renderer)).toEqual(chosen);
+    view.destroy();
+  });
+
+  it('does not ease when animation is off', async () => {
+    const { view, renderer, source } = await createView({ animation: false });
+    source.pushShape({ bounds: { xMin: 0, xMax: 4, yMin: 0, yMax: 0 } });
+    await animationFrame();
+    expect(drawnViewport(renderer)).toEqual(view.getViewport());
+    view.destroy();
+  });
 });
