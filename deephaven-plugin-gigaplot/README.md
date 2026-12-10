@@ -242,6 +242,32 @@ for sym in syms[1:]:
 symbols_plot = gp.line(by_sym, x="Timestamp", y=syms, title="Prices by symbol")
 ```
 
+### Animated updates
+
+Pass `animation=True` to `line` or `scatter`, or to `layer`, to move points to their new positions when the table changes rather than jump, or a number for how long they take, in milliseconds. Points are paired by row. Zooming, panning, resizing, and a table downsampled again for a new viewport never animate, and rows appended to a growing table appear in place. Animation is off by default.
+
+```python
+from deephaven import empty_table, time_table
+import deephaven_plugin_gigaplot as gp
+
+# 200 points whose every value changes once a second
+clock = time_table("PT1s").update("K = 1").last_by("K")
+waves = (
+    empty_table(200)
+    .update(["K = 1", "X = (double) i"])
+    .natural_join(clock, "K", "Timestamp")
+    .update(
+        [
+            "T = epochMillis(Timestamp) / 1000.0",
+            "Y = Math.sin(X * 0.05 + T) * (2 + Math.sin(T * 0.7))",
+            "Z = Math.cos(X * 0.13 - T) * 2",
+        ]
+    )
+)
+wave_plot = gp.line(waves, x="X", y="Y", title="Wave", animation=True)
+orbit_plot = gp.scatter(waves, x="Y", y="Z", title="Orbit", animation=600)
+```
+
 ### Area plots
 
 `gp.area` fills each `y` column down to zero, with its line along the top. Like `dx.area` in `deephaven.plot.express`, several columns are stacked, each on top of the one before it, so the top area shows their total. Missing values count as zero. Hovering lists each column's own value, not the total. The table should be sorted by `x`.

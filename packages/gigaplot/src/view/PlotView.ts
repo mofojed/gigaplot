@@ -2144,7 +2144,13 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.invalidate();
   }
 
-  private handleDataChanged({ deltas }: { deltas: SeriesDelta[] }): void {
+  private handleDataChanged({
+    deltas,
+    resampled = false,
+  }: {
+    deltas: SeriesDelta[];
+    resampled?: boolean;
+  }): void {
     const { renderer } = this;
     if (renderer == null) {
       return;
@@ -2195,6 +2201,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
           const descriptor = descriptors.get(seriesId);
           const displayed =
             descriptor != null &&
+            !resampled &&
             (moving.has(seriesId) || this.animations.has(seriesId)) &&
             this.canAnimate(descriptor, 0)
               ? renderer.getSeriesData?.(seriesId)
@@ -2245,7 +2252,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       this.invalidate();
     }
     if (applicable.length < deltas.length) {
-      if (this.animation != null) {
+      if (this.animation != null && !resampled) {
         this.dataChangeCount += 1;
       }
       this.scheduleDataRequest();

@@ -33,9 +33,9 @@ class TestDataSource extends StaticDataSource {
     this.seriesData.set('a', data);
   }
 
-  change(data: SeriesData): void {
+  change(data: SeriesData, resampled = false): void {
     this.setData(data);
-    this.fireDataChanged([{ type: 'replace', seriesId: 'a', data }]);
+    this.fireDataChanged([{ type: 'replace', seriesId: 'a', data }], resampled);
   }
 
   pushShape(shape: Partial<PlotShape>): void {
@@ -271,4 +271,20 @@ it('ends a running animation before applying deltas it cannot animate', async ()
   expect(drawnY(renderer)).toEqual([10, 0, 0]);
   expect(renderer.applyDeltas).toHaveBeenCalledWith([append]);
   view.destroy();
+});
+
+it('draws data that was only resampled at once', async () => {
+  const { view, renderer, source } = await createView({}, false);
+
+  source.change(seriesDataFromArrays([0, 1, 2], [10, 10, 10]), true);
+  await nextTask();
+  await nextTask();
+  expect(drawnY(renderer)).toEqual([10, 10, 10]);
+  view.destroy();
+
+  // Nor are complete series' deltas animated when resampled
+  const complete = await createView();
+  complete.source.change(seriesDataFromArrays([0, 1, 2], [4, 4, 4]), true);
+  expect(complete.renderer.applyDeltas).toHaveBeenCalled();
+  complete.view.destroy();
 });

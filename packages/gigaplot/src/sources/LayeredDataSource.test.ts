@@ -10,8 +10,8 @@ import {
 } from './StaticDataSource';
 
 class TestDataSource extends StaticDataSource {
-  push(deltas: SeriesDelta[]): void {
-    this.fireDataChanged(deltas);
+  push(deltas: SeriesDelta[], resampled = false): void {
+    this.fireDataChanged(deltas, resampled);
   }
 
   pushShape(shape: Partial<PlotShape>): void {
@@ -129,6 +129,13 @@ it('forwards requests to their layer and tags its deltas', async () => {
   expect(Array.from(result.data.y)).toEqual([3, 4]);
   expect(onData).toHaveBeenCalledWith({
     deltas: [{ type: 'clear', seriesId: '1:v' }],
+  });
+
+  // Data only reduced again stays marked so, so the plot does not animate it
+  volume.push([{ type: 'clear', seriesId: 'v' }], true);
+  expect(onData).toHaveBeenLastCalledWith({
+    deltas: [{ type: 'clear', seriesId: '1:v' }],
+    resampled: true,
   });
 });
 

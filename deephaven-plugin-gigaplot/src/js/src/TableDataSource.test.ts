@@ -576,6 +576,40 @@ describe("TableDataSource", () => {
       expect(result.complete).toBe(false);
     });
 
+    it("marks a table made for other params as resampled, so it does not animate", () => {
+      loadBounds();
+      const params = { x_min: 0, x_max: 2000, x_bin: 8 };
+      const listener = jest.fn();
+      source.addEventListener("datachanged", listener);
+      const first = makeTable();
+      source.setTable(first.table, params);
+      first.emit([{ X: 0, Y: 1 }]);
+      expect(listener).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ resampled: true }),
+      );
+
+      // Ticks of the same table are changes
+      first.emit([{ X: 0, Y: 2 }]);
+      expect(listener).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ resampled: true }),
+      );
+
+      const zoomed = makeTable();
+      source.setTable(zoomed.table, { ...params, x_max: 1000 });
+      zoomed.emit([{ X: 0, Y: 2 }]);
+      expect(listener).toHaveBeenLastCalledWith(
+        expect.objectContaining({ resampled: true }),
+      );
+
+      // A new table for the same view, such as a filter changing, is a change
+      const filtered = makeTable();
+      source.setTable(filtered.table, { ...params, x_max: 1000 });
+      filtered.emit([{ X: 0, Y: 3 }]);
+      expect(listener).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ resampled: true }),
+      );
+    });
+
     it("reports the resolution of the loaded table, not the requested one", async () => {
       loadBounds();
       const coarse = makeTable();

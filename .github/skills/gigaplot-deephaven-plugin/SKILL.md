@@ -56,6 +56,11 @@ a cold page. Any fix in this area must hold for every order.
 - `requestSeriesData` in downsampled mode always returns `complete: false`, so
   the plot keeps asking as tables change. Never return `true` for a
   downsampled table.
+- A new table's first update fires `datachanged` with `resampled` when it was
+  made for other `DownsampleParams` than the table it replaces, which keeps
+  the plot's `animation` from sliding points between two reductions. A new
+  table for the same params, such as a filter changing, is a real change and
+  is not marked.
 - Python never puts client values into formulas unchecked. `_parse_viewport`
   keeps only known keys, as floats, and Instant origins as exact ints.
 - Instant columns are plotted as nanoseconds since a per axis origin. The

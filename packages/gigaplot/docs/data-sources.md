@@ -149,6 +149,13 @@ source that keeps its own window.
 Do not mutate a `SeriesData` after handing it to a delta; renderers copy what
 they need, but the plot may still be reading it.
 
+A source that reduces its data, such as one downsampled on a server, may
+replace it with the same data reduced for another viewport. Pass `true` as
+`fireDataChanged`'s second argument, which sets `resampled` on the event, to
+say nothing in it moved. The plot draws it as usual, but a plot with
+`animation` on does not move points to it, since points of two reductions do
+not pair up.
+
 `ohlc` and `candlestick` series carry `open`, `high`, and `low` arrays parallel
 to `x` and `y`, with `y` holding the close. Build them with
 `createOhlcSeriesData` or `ohlcSeriesDataFromArrays`, and send the same columns

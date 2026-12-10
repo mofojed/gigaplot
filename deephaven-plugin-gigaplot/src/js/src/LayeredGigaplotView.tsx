@@ -119,6 +119,11 @@ export interface LayeredGigaplotViewProps {
   legendPosition?: PlotLegendPosition;
   /** What the mouse wheel does: zoom, the default, or pan, which scrolls. */
   wheel?: PlotWheelBehavior | null;
+  /**
+   * Moves scatter and line points to their new positions when the table
+   * changes: true for the default duration, or the duration in milliseconds.
+   */
+  animation?: boolean | number | null;
 }
 
 /** What a layer's source is made from, which recreates it when it changes. */
@@ -220,6 +225,7 @@ export function LayeredGigaplotView({
   tooltip,
   legendPosition,
   wheel,
+  animation,
 }: LayeredGigaplotViewProps): JSX.Element {
   const dh = useApi();
   const [error, setError] = useState<unknown>(null);
@@ -345,6 +351,13 @@ export function LayeredGigaplotView({
     () => getTooltipOptions(JSON.parse(tooltipKey) as TooltipProp),
     [tooltipKey],
   );
+  const animationOptions = useMemo(
+    () =>
+      typeof animation === "number"
+        ? { duration: animation }
+        : (animation ?? undefined),
+    [animation],
+  );
   const handleError = useCallback((e: unknown) => setError(e), []);
 
   return (
@@ -372,6 +385,7 @@ export function LayeredGigaplotView({
           tooltip={tooltipOptions}
           legendPosition={legendPosition}
           wheel={wheel ?? undefined}
+          animation={animationOptions}
           onError={handleError}
         />
       )}

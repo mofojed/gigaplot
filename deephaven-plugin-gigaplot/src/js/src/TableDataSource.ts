@@ -835,8 +835,12 @@ export class TableDataSource extends StaticDataSource {
       return;
     }
     const next = this.subscribe(table, this.columnNames, (data, columns) => {
+      let resampled = false;
       if (this.pending === next) {
         if (this.current != null) {
+          // The same data reduced for another view moved nothing. A new
+          // table for the same view, such as a filter changing, did
+          resampled = !downsampleParamsEqual(next.params, this.current.params);
           closeSubscription(this.current);
         }
         this.current = next;
@@ -844,7 +848,7 @@ export class TableDataSource extends StaticDataSource {
         this.updateIsDownsampling();
       }
       if (this.current === next) {
-        this.onUpdate(data, columns);
+        this.onUpdate(data, columns, resampled);
       }
     });
     next.params = params;
@@ -945,10 +949,13 @@ export class TableDataSource extends StaticDataSource {
 
   /**
    * @param columns The columns of {@link columnNames}, in the same order
+   * @param resampled True when the update is the same data reduced for
+   *   another viewport
    */
   private onUpdate(
     data: DhType.SubscriptionTableData,
     columns: DhType.Column[],
+    resampled = false,
   ): void {
     if (this.isGantt) {
       this.onGanttUpdate(data, columns);
@@ -1022,7 +1029,7 @@ export class TableDataSource extends StaticDataSource {
     if (!this.isServerDownsampled || isTicksChanged || isScaleChanged) {
       this.fireShapeChanged(this.buildShape());
     }
-    this.fireDataChanged(deltas);
+    this.fireDataChanged(deltas, resampled);
   }
 
   /**

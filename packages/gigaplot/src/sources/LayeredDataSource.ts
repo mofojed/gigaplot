@@ -144,12 +144,13 @@ export class LayeredDataSource extends AbstractPlotDataSource {
         this.shapes[index] = shape;
         this.fireShapeChanged(this.buildShape());
       },
-      datachanged: ({ deltas }) => {
+      datachanged: ({ deltas, resampled }) => {
         this.fireDataChanged(
           deltas.map((delta): SeriesDelta => ({
             ...delta,
             seriesId: `${index}${ID_SEPARATOR}${delta.seriesId}`,
-          }))
+          })),
+          resampled
         );
       },
       disconnect: detail => this.emit('disconnect', detail),

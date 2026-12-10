@@ -24,6 +24,7 @@ from .downsample import (
 )
 
 __all__ = [
+    "Animation",
     "Axis",
     "AxisRef",
     "AxisSide",
@@ -132,6 +133,13 @@ the plot like a long document and zooms with ctrl or cmd held.
 """
 
 _WHEELS = ("zoom", "pan")
+
+Animation = bool | int | float
+"""
+Whether scatter and line points move to their new positions when the table
+changes, rather than jump: True for the default duration, False for none, or
+how long they take, in milliseconds.
+"""
 
 # Must match TOOLTIP_PARTS in tooltipOptions.ts
 _TOOLTIP_PARTS = ("box", "markers", "guides", "x_axis_label", "y_axis_labels")
@@ -536,6 +544,7 @@ class _ResolvedPlot:
     tooltip: bool | list[str]
     legend_position: LegendPosition
     wheel: Wheel | None
+    animation: Animation | None
 
 
 def _parse_axis_scale(axis_id: str, dimension: str, scale: ScaleLike) -> Scale | None:
@@ -664,6 +673,13 @@ def _resolve_plot(plot: Plot) -> _ResolvedPlot:
         )
     if plot.wheel is not None and plot.wheel not in _WHEELS:
         raise ValueError(f"wheel must be one of {list(_WHEELS)}, got {plot.wheel!r}")
+    animation = plot.animation
+    if animation is not None and not isinstance(animation, bool):
+        if not isinstance(animation, (int, float)) or not animation >= 0:
+            raise ValueError(
+                f"animation must be True, False, or a duration in milliseconds, got {animation!r}"
+            )
+        animation = float(animation)
     return _ResolvedPlot(
         layers=named,
         axes=tuple(axes.items()),
@@ -671,6 +687,7 @@ def _resolve_plot(plot: Plot) -> _ResolvedPlot:
         tooltip=_parse_tooltip(tooltip),
         legend_position=legend_position,
         wheel=plot.wheel,
+        animation=animation,
     )
 
 
@@ -692,6 +709,7 @@ class Plot(FunctionElement):
         legend_position: LegendPosition | None = None,
         key: str | None = None,
         wheel: Wheel | None = None,
+        animation: Animation | None = None,
     ):
         self.layers = tuple(layers)
         self.x_axes = dict(x_axes or {})
@@ -700,6 +718,7 @@ class Plot(FunctionElement):
         self.tooltip = tooltip
         self.legend_position = legend_position
         self.wheel = wheel
+        self.animation = animation
         if not self.layers:
             raise ValueError("A plot needs at least one layer")
         # Resolved now, so mistakes are reported where they were made
@@ -722,6 +741,7 @@ def layer(
     legend_position: LegendPosition | None = None,
     key: str | None = None,
     wheel: Wheel | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     """
     Draw plots on top of each other, such as a line over a scatter, or series
@@ -775,6 +795,9 @@ def layer(
         wheel: What the mouse wheel does: "zoom" about the cursor, or "pan",
             which scrolls the plot and zooms with ctrl or cmd held. Defaults
             to the first plot's, and then to "zoom".
+        animation: Whether scatter and line points move to their new
+            positions when their tables change: True, False, or a duration in
+            milliseconds. Defaults to the first plot's, and then to False.
 
     Returns:
         The layered plot.
@@ -815,6 +838,7 @@ def layer(
         legend_position=first("legend_position", legend_position),
         key=key,
         wheel=first("wheel", wheel),
+        animation=first("animation", animation),
     )
 
 
@@ -1065,6 +1089,7 @@ def _layered(plot: _ResolvedPlot) -> ui.BaseElement:
         tooltip=plot.tooltip,
         legend_position=plot.legend_position,
         wheel=plot.wheel,
+        animation=plot.animation,
         # The client defaults titles that are None to the first layer's column
         axes={
             axis_id: {"side": resolved.side, "title": resolved.title}
@@ -1080,6 +1105,7 @@ def _single(
     tooltip: bool | Sequence[TooltipPart] | None,
     legend_position: LegendPosition | None,
     wheel: Wheel | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     return Plot(
         [layer],
@@ -1087,6 +1113,7 @@ def _single(
         tooltip=tooltip,
         legend_position=legend_position,
         wheel=wheel,
+        animation=animation,
     )
 
 
@@ -1104,6 +1131,7 @@ def line(
     y_scale: ScaleLike = None,
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     """
     Plot columns of a table as lines. The table should be sorted by x. Hovering
@@ -1149,6 +1177,10 @@ def line(
         y_axis: The y axis to draw against: "left", the default, "right" for
             a second y axis on the right, a name of your own, or an
             :func:`axis`.
+        animation: Move points to their new positions when the table
+            changes, rather than jump: True for the default of 300
+            milliseconds, or how long they take, in milliseconds. Zooming,
+            panning, and resizing never animate. Defaults to False.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1170,6 +1202,7 @@ def line(
         title,
         tooltip,
         legend_position,
+        animation=animation,
     )
 
 
@@ -1187,6 +1220,7 @@ def scatter(
     y_scale: ScaleLike = None,
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
+    animation: Animation | None = None,
 ) -> Plot:
     """
     Plot columns of a table as points. Hovering needs the cursor over a point.
@@ -1231,6 +1265,10 @@ def scatter(
         y_axis: The y axis to draw against: "left", the default, "right" for
             a second y axis on the right, a name of your own, or an
             :func:`axis`.
+        animation: Move points to their new positions when the table
+            changes, rather than jump: True for the default of 300
+            milliseconds, or how long they take, in milliseconds. Zooming,
+            panning, and resizing never animate. Defaults to False.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1252,6 +1290,7 @@ def scatter(
         title,
         tooltip,
         legend_position,
+        animation=animation,
     )
 
 

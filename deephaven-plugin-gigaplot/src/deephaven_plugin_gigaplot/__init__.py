@@ -3,6 +3,7 @@ A Deephaven element plugin for plotting tables with gigaplot
 """
 
 from .gigaplot import (
+    Animation,
     Axis,
     AxisRef,
     AxisSide,

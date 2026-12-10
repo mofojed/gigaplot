@@ -137,9 +137,10 @@ A series whose data was downsampled, such as one from the Deephaven plugin,
 gets a fresh request on every change instead of deltas. Only requests made
 because the data changed animate, and only while the user has not moved the
 viewport or the plot area has not resized since the data drawn was asked for,
-since points of data for another view pair with nothing on screen. Requests
-for a new viewport or size, and finer data filling in while zooming, are
-drawn at once. Series longer than
+since points of data for another view pair with nothing on screen. Nor does a
+`datachanged` a source marks `resampled`, such as the plugin's table
+downsampled again for a new viewport. Requests for a new viewport or size, and
+finer data filling in while zooming, are drawn at once. Series longer than
 `maxPoints` always jump, since every frame uploads the whole series. A plot
 reports ready once its animations end, as it does for fades.
 

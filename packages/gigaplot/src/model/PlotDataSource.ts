@@ -67,8 +67,13 @@ export interface SeriesDataResult {
 export interface PlotDataSourceEventMap {
   /** Series were added, removed, or their descriptors changed. */
   shapechanged: { shape: PlotShape };
-  /** Data changed. Renderers may apply the deltas or refetch. */
-  datachanged: { deltas: SeriesDelta[] };
+  /**
+   * Data changed. Renderers may apply the deltas or refetch. `resampled`
+   * means the data itself did not change, only how it was reduced, such as a
+   * table downsampled again for a new viewport, so nothing on it moved and
+   * the plot does not animate it.
+   */
+  datachanged: { deltas: SeriesDelta[]; resampled?: boolean };
   disconnect: Record<string, never>;
   reconnect: Record<string, never>;
   error: { error: unknown };
@@ -120,8 +125,8 @@ export abstract class AbstractPlotDataSource
     this.emit('shapechanged', { shape });
   }
 
-  protected fireDataChanged(deltas: SeriesDelta[]): void {
-    this.emit('datachanged', { deltas });
+  protected fireDataChanged(deltas: SeriesDelta[], resampled = false): void {
+    this.emit('datachanged', resampled ? { deltas, resampled } : { deltas });
   }
 
   protected fireError(error: unknown): void {
