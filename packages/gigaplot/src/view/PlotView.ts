@@ -8,12 +8,14 @@ import {
   PRIMARY_X_AXIS,
   PRIMARY_Y_AXIS,
   boundsEqual,
+  copySeriesData,
   getSeriesBounds,
   padBounds,
   unionBounds,
   type Bounds,
   type PlotRange,
   type PlotShape,
+  type SeriesData,
   type SeriesDelta,
   type SeriesDescriptor,
 } from '../model/PlotTypes';
@@ -65,6 +67,16 @@ import {
   placeAxes,
   type PlacedAxis,
 } from './plotAxes';
+import {
+  applyDeltaToTransition,
+  createTransition,
+  interpolateTransition,
+  isAnimatedSeriesType,
+  resolveAnimationOptions,
+  type PlotAnimationOptions,
+  type ResolvedAnimationOptions,
+  type SeriesTransition,
+} from './seriesAnimation';
 
 const log = Log.module('PlotView');
 
@@ -184,6 +196,14 @@ export interface PlotViewOptions {
    * sized, zoomed, or panned, and zooming over an axis zooms both.
    */
   aspectRatio?: number;
+  /**
+   * Moves the points of `scatter` and `line` series from where they were to
+   * where they are when the source's data changes, pairing points by index.
+   * Points added appear in place, and points removed disappear. Zooming,
+   * panning, and resizing never animate. `true` animates with the defaults,
+   * and an object changes only the parts it sets. Defaults to false.
+   */
+  animation?: boolean | PlotAnimationOptions;
 }
 
 /** What the mouse wheel does: zoom about the cursor, or scroll the plot. */
@@ -321,6 +341,20 @@ interface SeriesState {
   yPerPixel: number;
   /** `performance.now()` when the stale data this replaced began fading out. */
   fadeStart?: number;
+  /**
+   * The view the held data was asked for in: the user's viewport changes and
+   * the plot area's size. Data asked for in another view only animates within
+   * the same one, since its points pair with nothing drawn now.
+   */
+  viewKey: string;
+}
+
+/** A series moving to new data, frame by frame. */
+interface SeriesAnimation extends SeriesTransition {
+  /** `performance.now()` when the points left `from`. */
+  start: number;
+  /** Reused for every frame, since the renderer copies what it is given. */
+  frame: SeriesData;
 }
 
 /**
@@ -447,6 +481,25 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
 
   private pendingOverlay: PendingOverlay | undefined;
 
+  private animation: ResolvedAnimationOptions | undefined;
+
+  private animations = new Map<string, SeriesAnimation>();
+
+  /**
+   * Data changes the source has reported that could not be applied as
+   * deltas, and so are asked for again, and how many of those the data drawn
+   * includes. Only data asked for because it changed animates.
+   */
+  private dataChangeCount = 0;
+
+  private dataChangesShown = 0;
+
+  /**
+   * Counts viewport changes made by the user or the API, but not the plot
+   * following its data, which is what a data change moves.
+   */
+  private viewRevision = 0;
+
   /** True once the user has zoomed or panned, which stops viewport following. */
   private isViewportPinned = false;
 
@@ -538,6 +591,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.legendPosition = options.legendPosition ?? 'overlay';
     this.hoverPainter = new HoverPainter(this.hoverCanvas);
     this.tooltip = resolveTooltipOptions(options.tooltip);
+    this.animation = resolveAnimationOptions(options.animation);
 
     this.handleShapeChanged = this.handleShapeChanged.bind(this);
     this.handleDataChanged = this.handleDataChanged.bind(this);
@@ -751,12 +805,11 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     if (cache != null && cache.shape === shape && cache.theme === theme) {
       width = cache.width;
     } else {
-      const { renderer } = this;
       width = this.legendPainter.measureColorBarWidth(
         shape,
         theme,
         this.height - theme.margin.top - theme.margin.bottom,
-        id => renderer?.getSeriesData?.(id)
+        id => this.getTargetSeriesData(id)
       );
       this.colorBarWidthCache = { shape, theme, width };
     }
@@ -1063,6 +1116,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     }
     this.isInitialViewportApplied = true;
     this.isViewportPinned = true;
+    this.viewRevision += 1;
     this.viewport = viewport;
     return true;
   }
@@ -1116,6 +1170,9 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private handleRescale(): void {
     const previousArea = this.getPlotArea();
     this.seriesStates.clear();
+    // What is drawn is in the old scales' units, so nothing can move from it
+    this.animations.clear();
+    this.dataChangesShown = this.dataChangeCount;
     this.renderer?.setShape(this.shape);
     this.updateHomeViewport();
     if (!this.isViewportPinned) {
@@ -1144,9 +1201,8 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     }
     let dataBounds: Bounds | undefined;
     if (this.isHomeFromData) {
-      const { renderer } = this;
       this.shape.series.forEach(series => {
-        const data = renderer?.getSeriesData?.(series.id);
+        const data = this.getTargetSeriesData(series.id);
         if (data != null) {
           dataBounds = unionBounds(dataBounds, getSeriesBounds(data));
         }
@@ -1165,7 +1221,6 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private updateAxisHomes(): void {
     const homes = new Map<string, PlotRange>();
     let isFromData = false;
-    const { renderer } = this;
     (this.shape.axes ?? []).forEach(axis => {
       const isX = axis.dimension === 'x';
       const series = this.shape.series.filter(descriptor =>
@@ -1184,7 +1239,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       if (range == null && series.length > 0) {
         isFromData = true;
         series.forEach(({ id }) => {
-          const data = renderer?.getSeriesData?.(id);
+          const data = this.getTargetSeriesData(id);
           const bounds = data != null ? getSeriesBounds(data) : undefined;
           if (bounds != null) {
             range = isX
@@ -1214,6 +1269,128 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   setTooltip(tooltip: boolean | PlotTooltipOptions | undefined): void {
     this.tooltip = resolveTooltipOptions(tooltip);
     this.invalidateHover();
+  }
+
+  /**
+   * Changes how series move when their data changes. See
+   * {@link PlotViewOptions.animation}. Turning it off ends any animation
+   * running on its final frame.
+   */
+  setAnimation(animation: boolean | PlotAnimationOptions | undefined): void {
+    this.animation = resolveAnimationOptions(animation);
+    if (this.animation == null) {
+      this.finishAnimations();
+    }
+  }
+
+  /** Jumps every running animation to its end. */
+  private finishAnimations(): void {
+    const { renderer } = this;
+    this.animations.forEach((animation, id) => {
+      renderer?.setSeriesData(id, animation.to);
+    });
+    if (this.animations.size > 0) {
+      this.animations.clear();
+      this.invalidate();
+    }
+  }
+
+  /**
+   * The data a series is drawn from once any animation ends, which is what
+   * its bounds and colors follow.
+   */
+  private getTargetSeriesData(id: string): SeriesData | undefined {
+    return this.animations.get(id)?.to ?? this.renderer?.getSeriesData?.(id);
+  }
+
+  /** True if a series of this descriptor moves to data this long. */
+  private canAnimate(descriptor: SeriesDescriptor, length: number): boolean {
+    return (
+      this.animation != null &&
+      this.renderer?.getSeriesData != null &&
+      isAnimatedSeriesType(descriptor.type) &&
+      length <= this.animation.maxPoints
+    );
+  }
+
+  private getAnimationProgress(animation: SeriesAnimation, now: number) {
+    return (now - animation.start) / (this.animation?.duration ?? 1);
+  }
+
+  /** Starts moving a series to `transition.to`, drawing its first frame. */
+  private startAnimation(
+    id: string,
+    transition: SeriesTransition,
+    start: number
+  ): void {
+    const animation: SeriesAnimation = {
+      ...transition,
+      start,
+      frame: copySeriesData(transition.to),
+    };
+    this.animations.set(id, animation);
+    this.renderer?.setSeriesData(
+      id,
+      interpolateTransition(
+        animation,
+        this.getAnimationProgress(animation, performance.now()),
+        animation.frame
+      )
+    );
+  }
+
+  /**
+   * Hands the renderer each animating series' positions for this frame, and
+   * its final data once it arrives. Returns true while any is still moving.
+   */
+  private updateAnimations(now: number): boolean {
+    const { renderer } = this;
+    if (this.animations.size === 0 || renderer == null) {
+      return false;
+    }
+    const ids = new Set(this.shape.series.map(({ id }) => id));
+    this.animations.forEach((animation, id) => {
+      const progress = this.getAnimationProgress(animation, now);
+      if (!ids.has(id)) {
+        this.animations.delete(id);
+      } else if (progress >= 1) {
+        this.animations.delete(id);
+        renderer.setSeriesData(id, animation.to);
+      } else {
+        renderer.setSeriesData(
+          id,
+          interpolateTransition(animation, progress, animation.frame)
+        );
+      }
+    });
+    return this.animations.size > 0;
+  }
+
+  /** Hands the renderer a series' new data from the source, moving to it if asked. */
+  private showSeriesData(
+    descriptor: SeriesDescriptor,
+    data: SeriesData,
+    isAnimated: boolean
+  ): void {
+    const { renderer } = this;
+    if (renderer == null) {
+      return;
+    }
+    const { id } = descriptor;
+    const displayed =
+      isAnimated && this.canAnimate(descriptor, data.length)
+        ? renderer.getSeriesData?.(id)
+        : undefined;
+    if (displayed != null && displayed.length > 0) {
+      this.startAnimation(
+        id,
+        createTransition(displayed, data),
+        performance.now()
+      );
+      return;
+    }
+    this.animations.delete(id);
+    renderer.setSeriesData(id, data);
   }
 
   getLegendPosition(): PlotLegendPosition {
@@ -1281,6 +1458,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private setPlotViewport(viewport: Bounds): void {
     // An explicit viewport stops the plot from following incoming data
     this.isViewportPinned = true;
+    this.viewRevision += 1;
     this.applyViewport(viewport);
   }
 
@@ -1347,6 +1525,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
 
   resetViewport(): void {
     this.isViewportPinned = false;
+    this.viewRevision += 1;
     this.applyHome();
   }
 
@@ -1445,6 +1624,8 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private renderData(): void {
     this.fitTickLabels();
     const now = performance.now();
+    // Before anything reads the data back, such as the legend
+    const isAnimating = this.updateAnimations(now);
     const overlay = this.updatePendingOverlay(now);
     this.axisPainter.paint(
       this.width,
@@ -1470,7 +1651,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       this.theme,
       this.legendPosition,
       this.getColorBarWidth(),
-      id => renderer?.getSeriesData?.(id)
+      id => this.getTargetSeriesData(id)
     );
     const isFading = this.updateSeriesResolutions(now);
     renderer?.render();
@@ -1485,7 +1666,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       getSeriesData: id => renderer?.getSeriesData?.(id),
     });
     this.emit('frame', {});
-    if (isFading || this.isPendingOverlayAnimating(now)) {
+    if (isFading || isAnimating || this.isPendingOverlayAnimating(now)) {
       this.invalidate();
     }
   }
@@ -1704,7 +1885,10 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     return progress < 1 ? (1 - progress) ** 2 : 0;
   }
 
-  /** Milliseconds until all retained data and pending overlay have faded out. */
+  /**
+   * Milliseconds until all retained data and pending overlay have faded out,
+   * and every series has finished moving.
+   */
   private getRemainingFadeMs(now: number): number {
     let remaining = 0;
     const overlay = this.pendingOverlay;
@@ -1718,6 +1902,10 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
           state.fadeStart + RETAINED_FADE_MS - now
         );
       }
+    });
+    const duration = this.animation?.duration ?? 0;
+    this.animations.forEach(({ start }) => {
+      remaining = Math.max(remaining, start + duration - now);
     });
     return remaining;
   }
@@ -1770,6 +1958,10 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     const area = this.getPlotArea();
     const pixelSize = { width: area.width, height: area.height };
     const { scales } = this;
+    const dataChanges = this.dataChangeCount;
+    // Data asked for again because it changed moves to its new positions
+    const isDataChange = dataChanges > this.dataChangesShown;
+    const viewKey = `${this.viewRevision}:${area.width}x${area.height}`;
 
     this.container.setAttribute('data-dh-plot-status', 'loading');
     this.pendingRequests += 1;
@@ -1822,8 +2014,10 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
               ? previous.yPerPixel * (xResolution / previous.xPerPixel)
               : this.getScreenPerPixel(viewport).y,
           fadeStart: previous?.fadeStart,
+          viewKey,
         };
         // Finer data fills in over the stale data it replaces, which fades out
+        let isRetained = false;
         if (
           previous != null &&
           renderer.retainSeriesData != null &&
@@ -1834,9 +2028,14 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
         ) {
           renderer.retainSeriesData(id);
           state.fadeStart = performance.now();
+          isRetained = true;
         }
         this.seriesStates.set(id, state);
-        renderer.setSeriesData(id, toPlotSeriesData(result.data, seriesScales));
+        this.showSeriesData(
+          descriptor,
+          toPlotSeriesData(result.data, seriesScales),
+          isDataChange && !isRetained && previous?.viewKey === viewKey
+        );
         renderer.setSeriesResolution?.(id, this.getResolution(state));
       }
     });
@@ -1844,6 +2043,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     Promise.all(requests)
       .then(() => {
         if (revision === this.requestRevision) {
+          this.dataChangesShown = Math.max(this.dataChangesShown, dataChanges);
           this.fitHomeToData();
           this.invalidate();
         }
@@ -1968,23 +2168,86 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       const descriptors = new Map(
         this.shape.series.map(descriptor => [descriptor.id, descriptor])
       );
-      renderer.applyDeltas(
-        applicable.map(delta =>
-          delta.type === 'clear' || delta.type === 'trimStart'
-            ? delta
-            : {
-                ...delta,
-                data: toPlotSeriesData(
-                  delta.data,
-                  getSeriesScales(descriptors.get(delta.seriesId) ?? {}, scales)
-                ),
-              }
-        )
+      const direct: SeriesDelta[] = [];
+      // Appending and trimming move nothing, so a series only animates when
+      // points change, or when it is already on its way somewhere
+      const moving = new Set(
+        applicable
+          .filter(({ type }) => type === 'update' || type === 'replace')
+          .map(({ seriesId }) => seriesId)
       );
+      // Every delta for a series in this batch moves it, or none do
+      const transitions = new Map<string, SeriesTransition | null>();
+      applicable.forEach(sourceDelta => {
+        const { seriesId } = sourceDelta;
+        const delta: SeriesDelta =
+          sourceDelta.type === 'clear' || sourceDelta.type === 'trimStart'
+            ? sourceDelta
+            : {
+                ...sourceDelta,
+                data: toPlotSeriesData(
+                  sourceDelta.data,
+                  getSeriesScales(descriptors.get(seriesId) ?? {}, scales)
+                ),
+              };
+        let transition = transitions.get(seriesId);
+        if (transition === undefined) {
+          const descriptor = descriptors.get(seriesId);
+          const displayed =
+            descriptor != null &&
+            (moving.has(seriesId) || this.animations.has(seriesId)) &&
+            this.canAnimate(descriptor, 0)
+              ? renderer.getSeriesData?.(seriesId)
+              : undefined;
+          transition =
+            displayed != null && displayed.length > 0
+              ? createTransition(
+                  displayed,
+                  this.animations.get(seriesId)?.to ?? displayed
+                )
+              : null;
+          transitions.set(seriesId, transition);
+        }
+        if (transition != null) {
+          applyDeltaToTransition(transition, delta);
+        } else {
+          direct.push(delta);
+        }
+      });
+      if (direct.length > 0) {
+        // The renderer holds a frame partway there, which deltas index past
+        direct.forEach(({ seriesId }) => {
+          const running = this.animations.get(seriesId);
+          if (running != null) {
+            renderer.setSeriesData(seriesId, running.to);
+            this.animations.delete(seriesId);
+          }
+        });
+        renderer.applyDeltas(direct);
+      }
+      const now = performance.now();
+      transitions.forEach((transition, seriesId) => {
+        if (transition == null) {
+          return;
+        }
+        const descriptor = descriptors.get(seriesId);
+        if (
+          descriptor != null &&
+          this.canAnimate(descriptor, transition.to.length)
+        ) {
+          this.startAnimation(seriesId, transition, now);
+        } else {
+          this.animations.delete(seriesId);
+          renderer.setSeriesData(seriesId, transition.to);
+        }
+      });
       this.fitHomeToData();
       this.invalidate();
     }
     if (applicable.length < deltas.length) {
+      if (this.animation != null) {
+        this.dataChangeCount += 1;
+      }
       this.scheduleDataRequest();
     }
   }
@@ -2246,6 +2509,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       cancelAnimationFrame(this.frame);
       this.frame = undefined;
     }
+    this.animations.clear();
     this.renderer?.destroy();
     this.renderer = null;
     this.axesCanvas.remove();

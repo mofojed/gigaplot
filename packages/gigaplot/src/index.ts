@@ -61,4 +61,5 @@ export * from './view/SankeyHoverPainter';
 export * from './view/SankeyPainter';
 export * from './view/SankeyView';
 export * from './view/sankeyLayout';
+export * from './view/seriesAnimation';
 export * from './view/tooltipBox';

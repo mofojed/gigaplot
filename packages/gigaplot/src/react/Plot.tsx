@@ -6,6 +6,7 @@ import type { PlotScale } from '../scale/PlotScale';
 import type { PlotThemeOverrides } from '../theme/PlotTheme';
 import type { PlotHover, PlotTooltipOptions } from '../view/hover';
 import type { PlotLegendPosition } from '../view/LegendPainter';
+import type { PlotAnimationOptions } from '../view/seriesAnimation';
 import {
   PlotView,
   type PlotViewOptions,
@@ -73,6 +74,13 @@ export interface PlotProps {
    * plot.
    */
   aspectRatio?: number;
+  /**
+   * Moves the points of `scatter` and `line` series to their new positions
+   * when the source's data changes. `true` animates with the defaults, and an
+   * object changes only the parts it sets. Defaults to false. Changing it
+   * does not recreate the plot.
+   */
+  animation?: boolean | PlotAnimationOptions;
   className?: string;
   style?: CSSProperties;
   onRendererChanged?: (name: string) => void;
@@ -107,6 +115,7 @@ export function Plot({
   xScale,
   yScale,
   aspectRatio,
+  animation,
   className,
   style,
   onRendererChanged,
@@ -146,6 +155,9 @@ export function Plot({
   const legendPositionRef = useRef(legendPosition);
   legendPositionRef.current = legendPosition;
 
+  const animationRef = useRef(animation);
+  animationRef.current = animation;
+
   const scalesRef = useRef({ xScale, yScale });
   scalesRef.current = { xScale, yScale };
 
@@ -172,6 +184,7 @@ export function Plot({
         xScale: scalesRef.current.xScale,
         yScale: scalesRef.current.yScale,
         aspectRatio,
+        animation: animationRef.current,
       });
       plotView.addEventListener('rendererchanged', ({ name }) =>
         callbacksRef.current.onRendererChanged?.(name)
@@ -231,6 +244,13 @@ export function Plot({
       view?.setLegendPosition(legendPosition);
     },
     [view, legendPosition]
+  );
+
+  useEffect(
+    function applyAnimation() {
+      view?.setAnimation(animation);
+    },
+    [view, animation]
   );
 
   useEffect(

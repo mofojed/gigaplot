@@ -117,6 +117,32 @@ request entirely: the source has nothing more to give, so panning and zooming
 cost only a redraw. This is what keeps the delta path cheap for a live plot
 whose viewport is following its data.
 
+### Animated updates
+
+With the `animation` option, `scatter` and `line` series move to new data
+rather than jump. `PlotView` does this alone, so it works with every renderer:
+it keeps a `from` and `to` copy of each moving series, and on every frame
+hands the renderer positions eased between them with `setSeriesData`, until
+the last frame hands it `to` itself. Hover and the bar labels see the
+positions drawn, while home and the legend follow `to`.
+
+Points are paired by index, the same way deltas address them
+(`view/seriesAnimation.ts`). An `update` or `replace` moves points from where
+they are drawn now, even mid flight. `append` and `trimStart` alone move
+nothing, so they still go to the renderer as deltas, which keeps a rolling
+window as cheap as without animation. Points added appear where they end, and
+points removed go at once.
+
+A series whose data was downsampled, such as one from the Deephaven plugin,
+gets a fresh request on every change instead of deltas. Only requests made
+because the data changed animate, and only while the user has not moved the
+viewport or the plot area has not resized since the data drawn was asked for,
+since points of data for another view pair with nothing on screen. Requests
+for a new viewport or size, and finer data filling in while zooming, are
+drawn at once. Series longer than
+`maxPoints` always jump, since every frame uploads the whole series. A plot
+reports ready once its animations end, as it does for fades.
+
 ## Viewport following
 
 A plot starts unpinned and keeps its viewport on the full extent of the data, so

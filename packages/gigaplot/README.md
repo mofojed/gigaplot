@@ -232,6 +232,21 @@ A source can give its axes scales in its shape, and a plot replaces them with
 the `xScale` and `yScale` props, such as `linearScale` to show clock time. See
 [docs/scales.md](docs/scales.md).
 
+### Animated updates
+
+Pass `animation` to move the points of `scatter` and `line` series to their
+new positions when the source's data changes, rather than jump there:
+
+```tsx
+<Plot source={source} animation />
+<Plot source={source} animation={{ duration: 600 }} />
+```
+
+Points are paired by index. Points added appear in place, and zooming,
+panning, and resizing never animate. Series of more than `maxPoints`, 100,000
+by default, jump, since every frame uploads the whole series. Animation is off
+by default. See [docs/architecture.md](docs/architecture.md#animated-updates).
+
 ### Theming
 
 Plots match the `@deephaven/components` theme by default, reading the same

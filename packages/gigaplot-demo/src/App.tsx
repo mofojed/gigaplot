@@ -349,6 +349,7 @@ export function App(): JSX.Element {
         legendPosition={legendPosition}
         wheel={example.wheel}
         initialViewport={example.initialViewport}
+        animation={example.animation}
         xScale={example.plotScales?.[index]?.xScale}
         yScale={example.plotScales?.[index]?.yScale}
         rendererPreference={RENDERER_PREFERENCES[rendererChoice]}

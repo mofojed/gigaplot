@@ -25,6 +25,7 @@ import {
   type PlotDataSource,
   type PlotScale,
   type Bounds,
+  type PlotAnimationOptions,
   type PlotThemeOverrides,
   type PlotWheelBehavior,
   type SeriesData,
@@ -48,6 +49,7 @@ import { LivePieSource } from "./sources/LivePieSource";
 import { LiveSankeySource } from "./sources/LiveSankeySource";
 import { LorenzSource } from "./sources/LorenzSource";
 import { MarketDataSource } from "./sources/MarketDataSource";
+import { MovingPointsSource } from "./sources/MovingPointsSource";
 import { RollingScatterSource } from "./sources/RollingScatterSource";
 import { RippleSource } from "./sources/RippleSource";
 import { StarFieldSource } from "./sources/StarFieldSource";
@@ -124,6 +126,8 @@ export interface PlotExample {
   wheel?: PlotWheelBehavior;
   /** Where each plot starts, in data units, in place of all of its data. */
   initialViewport?: Bounds;
+  /** How each plot's series move when their data changes. Defaults to off. */
+  animation?: boolean | PlotAnimationOptions;
   /** Creates the source of each plot. */
   createSource?: (index: number, options: ExampleOptions) => PlotDataSource;
   /**
@@ -1276,6 +1280,22 @@ export const examples: PlotExample[] = [
           title: "Streaming",
         },
       ),
+  },
+  {
+    id: "animated-updates",
+    name: "Animated updates",
+    description:
+      "A scatter and a line whose every point changes once a second. With " +
+      "animation on, points move to their new positions rather than jump.",
+    autoStart: true,
+    animation: { duration: 600 },
+    createSource: () =>
+      new MovingPointsSource({
+        seed: 21,
+        pointCount: 300,
+        linePointCount: 80,
+        intervalMs: 1000,
+      }),
   },
   {
     id: "scatter-3d",

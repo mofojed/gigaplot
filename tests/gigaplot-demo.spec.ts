@@ -209,6 +209,7 @@ const EXAMPLES = [
   "sankey-live",
   "downsample",
   "streaming",
+  "animated-updates",
   "scatter-3d",
   "line-3d",
   "lorenz-3d",
