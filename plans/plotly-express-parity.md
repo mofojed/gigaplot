@@ -53,8 +53,8 @@ something close exists.
 | `log_x`, `log_y`                                                                                                                                                                                                | Done, as `x_scale` and `y_scale`, which also have calendar, breaks, exp, and pow scales.                                 | —       |
 | `calendar`                                                                                                                                                                                                      | Done, as `x_scale=calendar_scale(...)`.                                                                                  | —       |
 | `color_discrete_sequence`, `color_discrete_map`                                                                                                                                                                 | Missing for 2D. `SeriesStyle.color` exists, and 3D exposes `color`.                                                      | Plugin  |
-| Events: `on_click`, `on_press`, `on_double_click`, `on_double_press`, `on_selected`, `on_deselect`, `on_relayout`, `on_legend_click`, `on_legend_double_click`, `on_click_annotation`, `on_web_gl_context_lost` | Missing. The library has `onHover` and `onViewportChanged`, but nothing reaches Python except the downsampling viewport. | Library |
-| Clicking a legend entry to hide or isolate a series                                                                                                                                                             | Missing. The legend is display only.                                                                                     | Library |
+| Events: `on_click`, `on_press`, `on_double_click`, `on_double_press`, `on_selected`, `on_deselect`, `on_relayout`, `on_legend_click`, `on_legend_double_click`, `on_click_annotation`, `on_web_gl_context_lost` | Partial. `on_click`, `on_legend_click`, and `on_relayout` are done for 2D plots, pies, and Sankey diagrams.              | Library |
+| Clicking a legend entry to hide or isolate a series                                                                                                                                                             | Done. A click hides or shows a series or pie slice, and a double click isolates it.                                      | —       |
 | Box or lasso selection, box zoom, and a modebar with download and autoscale                                                                                                                                     | Partial. Shift drag zooms to a box, and the wheel over an axis zooms it alone. There is no selection or modebar.         | Library |
 | `dx.layer`: overlay figures, such as a line with scatter markers                                                                                                                                                | Done. `gp.layer` overlays plots of any type and table, on shared, twin, or named axes.                                   | Plugin  |
 | `dx.make_subplots`: grids with shared axes and subplot titles                                                                                                                                                   | Partial. Plots can be arranged with `deephaven.ui` layouts, but axes and zoom are not shared.                            | Library |
@@ -162,7 +162,7 @@ keeping its color, and also takes plotly's `textinfo` as `text_info`, `sort`,
 | `labels` for `names`, which titles nothing yet                           | Plugin  |
 | Text outside slices too small for it, as plotly does by default          | Library |
 | Pulling slices out, with `pull` through `unsafe_update_figure`           | Library |
-| Events and an interactive legend, as in section 1                        | Library |
+| Events besides `on_click` and `on_legend_click`, as in section 1         | Library |
 
 ### sankey
 
@@ -183,7 +183,7 @@ followed with each node keeping its color.
 | Link colors of their own, by a column, or by target, or a gradient        | Both    |
 | Node positions given by `x` and `y`                                       | Both    |
 | `valueformat` and `valuesuffix`, and more columns in hover                | Both    |
-| Events, as in section 1                                                   | Library |
+| Events besides `on_click`, as in section 1                                | Library |
 
 ### scatter3d
 
@@ -251,9 +251,10 @@ These should be kept while closing the gaps above:
    column, so this is the biggest change for people moving from dx. It is
    Python only, but has to stay compatible with downsampling: each group is
    downsampled as its own series.
-3. **Events and an interactive legend.** `on_click`, `on_relayout`, and legend
-   clicks to hide series, which also unlocks linking plots to other
-   `deephaven.ui` components.
+3. **Events and an interactive legend.** Done for 2D plots, pies, and Sankey
+   diagrams: `on_click`, `on_legend_click`, and `on_relayout`, and legend
+   clicks that hide and isolate series. Left: double click, selection, and
+   legend double click events, and events on 3D plots.
 4. **Line and marker styling.** `markers`, `line_dash`, `line_shape`,
    `opacity`, symbols, and OHLC colors per series.
 5. **Encodings from columns.** Color and size from a column, with continuous

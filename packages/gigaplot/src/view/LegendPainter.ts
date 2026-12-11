@@ -42,11 +42,20 @@ export function getLegendRowHeight(theme: PlotTheme): number {
   return Math.max(10, theme.legendSwatchSize / 2 + 6) * 2;
 }
 
+/** Where a legend entry was drawn, in pixels from the canvas' top left. */
+export interface LegendItemBounds {
+  seriesId: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 /** Reads the data a series draws, for color bars without a value range. */
 export type LegendSeriesData = (seriesId: string) => SeriesData | undefined;
 
 /** True for series listed in the legend. Choropleths show a color bar instead. */
-function isListed(series: SeriesDescriptor): boolean {
+export function isLegendListed(series: SeriesDescriptor): boolean {
   return series.type !== 'choropleth';
 }
 
@@ -90,6 +99,9 @@ function getColorBarTicks(
 export class LegendPainter {
   private context: CanvasRenderingContext2D | null = null;
 
+  /** The entries of the last legend painted, for hit testing clicks. */
+  private items: LegendItemBounds[] = [];
+
   constructor(private canvas: HTMLCanvasElement) {
     this.context = canvas.getContext('2d');
   }
@@ -116,14 +128,14 @@ export class LegendPainter {
     context.font = `${theme.fontSize}px ${theme.fontFamily}`;
     let widest = 0;
     for (let i = 0; i < shape.series.length; i += 1) {
-      if (isListed(shape.series[i])) {
+      if (isLegendListed(shape.series[i])) {
         widest = Math.max(
           widest,
           context.measureText(shape.series[i].name).width
         );
       }
     }
-    if (!shape.series.some(isListed)) {
+    if (!shape.series.some(isLegendListed)) {
       return 0;
     }
     return Math.ceil(
@@ -172,6 +184,22 @@ export class LegendPainter {
       : 0;
   }
 
+  /** Where the entries of the last legend painted are. */
+  getItems(): readonly LegendItemBounds[] {
+    return this.items;
+  }
+
+  /** The id of the series whose legend entry is at a point, if any. */
+  hitTest(x: number, y: number): string | undefined {
+    return this.items.find(
+      item =>
+        x >= item.left &&
+        x <= item.left + item.width &&
+        y >= item.top &&
+        y <= item.top + item.height
+    )?.seriesId;
+  }
+
   paint(
     width: number,
     height: number,
@@ -187,13 +215,14 @@ export class LegendPainter {
       return;
     }
     context.clearRect(0, 0, width, height);
+    this.items = [];
     if (shape.series.length === 0) {
       return;
     }
     context.font = `${theme.fontSize}px ${theme.fontFamily}`;
     context.textBaseline = 'middle';
     context.textAlign = 'left';
-    if (shape.series.some(isListed)) {
+    if (shape.series.some(isLegendListed)) {
       if (position === 'right') {
         this.paintColumn(width - colorBarWidth, area, shape, theme);
       } else {
@@ -284,20 +313,33 @@ export class LegendPainter {
     const context = this.context as CanvasRenderingContext2D;
     const { legendSwatchSize: swatchSize } = theme;
     let x = area.left + OVERLAY_INSET;
-    const y = area.top + getLegendRowHeight(theme) / 2;
+    const rowHeight = getLegendRowHeight(theme);
+    const y = area.top + rowHeight / 2;
     for (let i = 0; i < shape.series.length; i += 1) {
       const series = shape.series[i];
-      if (!isListed(series)) {
+      if (!isLegendListed(series)) {
         // eslint-disable-next-line no-continue
         continue;
       }
+      context.globalAlpha =
+        series.hidden === true ? theme.legendHiddenOpacity : 1;
       context.fillStyle = getSeriesSwatchColor(theme, i, series);
       context.fillRect(x, y - swatchSize / 2, swatchSize, swatchSize);
       context.fillStyle = theme.legendTextColor;
       const labelX = x + swatchSize + SWATCH_LABEL_GAP;
       context.fillText(series.name, labelX, y);
-      x = labelX + context.measureText(series.name).width + theme.legendItemGap;
+      const labelEnd = labelX + context.measureText(series.name).width;
+      // Entries reach halfway across the gaps, so nothing between them is dead
+      this.items.push({
+        seriesId: series.id,
+        left: x - theme.legendItemGap / 2,
+        top: y - rowHeight / 2,
+        width: labelEnd - x + theme.legendItemGap,
+        height: rowHeight,
+      });
+      x = labelEnd + theme.legendItemGap;
     }
+    context.globalAlpha = 1;
   }
 
   private paintColumn(
@@ -313,10 +355,12 @@ export class LegendPainter {
     const labelX = x + swatchSize + SWATCH_LABEL_GAP;
     // Long names are squeezed to fit, like axis titles
     const labelWidth = Math.max(1, width - labelX);
-    const listed = shape.series.filter(isListed);
+    const listed = shape.series.filter(isLegendListed);
     for (let i = 0; i < listed.length; i += 1) {
       const series = listed[i];
       const y = area.top + rowHeight * i + rowHeight / 2;
+      context.globalAlpha =
+        series.hidden === true ? theme.legendHiddenOpacity : 1;
       // Colors follow each series' place in the shape, as they are drawn
       context.fillStyle = getSeriesSwatchColor(
         theme,
@@ -326,7 +370,18 @@ export class LegendPainter {
       context.fillRect(x, y - swatchSize / 2, swatchSize, swatchSize);
       context.fillStyle = theme.legendTextColor;
       context.fillText(series.name, labelX, y, labelWidth);
+      this.items.push({
+        seriesId: series.id,
+        left: x,
+        top: y - rowHeight / 2,
+        width:
+          labelX -
+          x +
+          Math.min(labelWidth, context.measureText(series.name).width),
+        height: rowHeight,
+      });
     }
+    context.globalAlpha = 1;
   }
 }
 

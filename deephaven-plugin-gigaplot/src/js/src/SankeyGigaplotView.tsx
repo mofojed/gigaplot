@@ -8,7 +8,9 @@ import {
 } from "gigaplot";
 import SankeyTableSource from "./SankeyTableSource";
 import { useAnimationOptions, type AnimationProp } from "./animationOptions";
+import { toServerSankeyClick, type ServerCallback } from "./plotEvents";
 import { useFetchedTable } from "./useFetchedTable";
+import { useServerEvent } from "./useServerEvents";
 
 const CONTAINER_STYLE = {
   position: "relative",
@@ -39,6 +41,8 @@ export interface SankeyGigaplotViewProps {
   tooltip?: boolean | null;
   /** Animates changes as the table ticks. See `AnimationProp`. */
   animation?: AnimationProp;
+  /** Called with the node or link clicked. See `toServerSankeyClick`. */
+  onClick?: ServerCallback | null;
 }
 
 export function SankeyGigaplotView({
@@ -53,8 +57,10 @@ export function SankeyGigaplotView({
   colorMap,
   tooltip,
   animation,
+  onClick,
 }: SankeyGigaplotViewProps): JSX.Element {
   const dh = useApi();
+  const handleClick = useServerEvent(onClick, toServerSankeyClick);
   const animationOptions = useAnimationOptions(animation);
   const [error, setError] = useState<unknown>(null);
 
@@ -108,6 +114,7 @@ export function SankeyGigaplotView({
           nodeAlign={nodeAlign ?? undefined}
           tooltip={tooltip ?? undefined}
           animation={animationOptions}
+          onClick={handleClick}
           onError={setError}
         />
       )}

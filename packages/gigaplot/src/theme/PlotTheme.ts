@@ -34,6 +34,8 @@ export interface PlotTheme {
   legendSwatchSize: number;
   /** Horizontal space in pixels between legend entries. */
   legendItemGap: number;
+  /** Opacity of the legend entries of hidden series, from 0 to 1. */
+  legendHiddenOpacity: number;
   axisTitleColor: string;
   /** Font size in pixels for axis titles. */
   axisTitleFontSize: number;
@@ -167,6 +169,7 @@ export const defaultPlotTheme: Readonly<PlotTheme> = Object.freeze({
   legendTextColor: '#f0f0ee',
   legendSwatchSize: 8,
   legendItemGap: 16,
+  legendHiddenOpacity: 0.4,
   axisTitleColor: '#f0f0ee',
   axisTitleFontSize: 12,
   axisTitlePadding: 4,

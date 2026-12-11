@@ -9,9 +9,16 @@ import type { PlotLegendPosition } from '../view/LegendPainter';
 import type { PlotAnimationOptions } from '../view/seriesAnimation';
 import {
   PlotView,
+  type PlotAxisRanges,
+  type PlotClick,
+  type PlotRelayout,
   type PlotViewOptions,
   type PlotWheelBehavior,
 } from '../view/PlotView';
+import {
+  listenForLegendClicks,
+  type PlotLegendClickHandler,
+} from './legendClicks';
 
 export interface PlotProps {
   source: PlotDataSource;
@@ -84,11 +91,34 @@ export interface PlotProps {
   className?: string;
   style?: CSSProperties;
   onRendererChanged?: (name: string) => void;
-  onViewportChanged?: (viewport: Bounds) => void;
+  /**
+   * Called whenever the viewport changes, in data units, including while
+   * dragging and as the plot follows its data, with the range of every axis.
+   */
+  onViewportChanged?: (viewport: Bounds, axes: PlotAxisRanges) => void;
+  /**
+   * Called once a zoom, pan, or reset has settled, but never as the plot
+   * follows its data.
+   */
+  onRelayout?: (relayout: PlotRelayout) => void;
   /** Called after every frame the renderer draws. */
   onFrame?: () => void;
   /** Called when the points under the cursor change, including to none. */
   onHover?: (hover: PlotHover | undefined) => void;
+  /** Called for a click on the plot area, with what the tooltip shows there. */
+  onClick?: (click: PlotClick) => void;
+  /**
+   * Called for a click on a legend entry, which shows or hides its series
+   * unless this returns `false`, or a promise of `false`.
+   */
+  onLegendClick?: PlotLegendClickHandler;
+  /**
+   * Called for a double click on a legend entry, which shows its series
+   * alone unless this returns `false`, or a promise of `false`.
+   */
+  onLegendDoubleClick?: PlotLegendClickHandler;
+  /** Called when series are hidden or shown, with the ids of those hidden. */
+  onVisibilityChanged?: (hiddenSeries: string[]) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -120,28 +150,33 @@ export function Plot({
   style,
   onRendererChanged,
   onViewportChanged,
+  onRelayout,
   onFrame,
   onHover,
+  onClick,
+  onLegendClick,
+  onLegendDoubleClick,
+  onVisibilityChanged,
   onError,
 }: PlotProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<PlotView | null>(null);
 
   // Latest values are read through refs so changing them does not recreate the view
-  const callbacksRef = useRef({
+  const callbacks = {
     onRendererChanged,
     onViewportChanged,
+    onRelayout,
     onFrame,
     onHover,
-    onError,
-  });
-  callbacksRef.current = {
-    onRendererChanged,
-    onViewportChanged,
-    onFrame,
-    onHover,
+    onClick,
+    onLegendClick,
+    onLegendDoubleClick,
+    onVisibilityChanged,
     onError,
   };
+  const callbacksRef = useRef(callbacks);
+  callbacksRef.current = callbacks;
 
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -163,6 +198,7 @@ export function Plot({
 
   // Hit testing is skipped when nothing shows the result, so only listen when asked
   const hasHoverListener = onHover != null;
+  const hasClickListener = onClick != null;
 
   useEffect(
     function createView() {
@@ -190,7 +226,20 @@ export function Plot({
         callbacksRef.current.onRendererChanged?.(name)
       );
       plotView.addEventListener('viewportchanged', ({ viewport }) =>
-        callbacksRef.current.onViewportChanged?.(viewport)
+        callbacksRef.current.onViewportChanged?.(
+          viewport,
+          plotView.getAxisRanges()
+        )
+      );
+      plotView.addEventListener('relayout', relayout =>
+        callbacksRef.current.onRelayout?.(relayout)
+      );
+      plotView.addEventListener('visibilitychanged', ({ hiddenSeries }) =>
+        callbacksRef.current.onVisibilityChanged?.(hiddenSeries)
+      );
+      const stopLegendClicks = listenForLegendClicks(
+        plotView,
+        () => callbacksRef.current
       );
       plotView.addEventListener('error', ({ error }) =>
         callbacksRef.current.onError?.(error)
@@ -203,6 +252,7 @@ export function Plot({
       });
       setView(plotView);
       return () => {
+        stopLegendClicks();
         plotView.destroy();
         setView(null);
       };
@@ -230,6 +280,19 @@ export function Plot({
       return () => view.removeEventListener('hover', listener);
     },
     [view, hasHoverListener]
+  );
+
+  useEffect(
+    function listenForClicks() {
+      if (view == null || !hasClickListener) {
+        return undefined;
+      }
+      const listener = (click: PlotClick) =>
+        callbacksRef.current.onClick?.(click);
+      view.addEventListener('click', listener);
+      return () => view.removeEventListener('click', listener);
+    },
+    [view, hasClickListener]
   );
 
   useEffect(

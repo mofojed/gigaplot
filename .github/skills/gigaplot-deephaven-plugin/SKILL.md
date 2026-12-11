@@ -163,6 +163,15 @@ a cold page. Any fix in this area must hold for every order.
 - Layers on the same axis share one `InstantAxis`, keyed by dimension and axis
   id, so their Instants count from the same origin and line up. A source with
   an origin of its own would place its data hours or days off.
+- Event handlers (`on_click`, `on_legend_click`, `on_relayout`) reach the
+  client wrapped by `_client_handler`, which converts what the client sends
+  and returns only `False`, since anything else returned is sent back as
+  JSON. The client sends Instants as epoch nanosecond strings
+  (`toServerValue` in `plotEvents.ts`), and Python makes Instants of the
+  strings under `_INSTANT_KEYS`, so keep the two in step when adding a field.
+  `LayeredGigaplotView` keys each `InstantAxis` by axis id, which is also how
+  events tell which axes hold Instants. A legend click with a Python handler
+  waits for its reply before hiding the series, and `False` keeps them.
 - Bounds use Deephaven's `agg.min_` and `agg.max_`, which return NaN if any
   value in the column is NaN, and the client then drops that series' extent.
   Tables and examples should use `NULL_DOUBLE`, not NaN, for missing values.

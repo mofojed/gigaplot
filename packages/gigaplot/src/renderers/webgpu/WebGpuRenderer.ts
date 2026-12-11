@@ -1188,6 +1188,10 @@ export class WebGpuRenderer implements PlotRenderer {
     layers.forEach(layer => {
       for (let i = 0; i < this.descriptors.length; i += 1) {
         const descriptor = this.descriptors[i];
+        if (descriptor.hidden === true) {
+          // eslint-disable-next-line no-continue
+          continue;
+        }
         const color = getSeriesColor(theme, i, descriptor.style?.color);
         const retained = this.retained.get(descriptor.id);
         if (retained != null) {

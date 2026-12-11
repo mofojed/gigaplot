@@ -103,6 +103,7 @@ view.addEventListener("themechanged", ({ theme }) => console.log(theme));
 | `legendTextColor`     | `#f0f0ee`                  | Legend labels                                  |
 | `legendSwatchSize`    | `8`                        | Legend color squares                           |
 | `legendItemGap`       | `16`                       | Space between legend entries                   |
+| `legendHiddenOpacity` | `0.4`                      | Legend entries of hidden series                |
 | `axisTitleColor`      | `#f0f0ee`                  | Axis titles                                    |
 | `axisTitleFontSize`   | `12`                       | Axis titles                                    |
 | `axisTitlePadding`    | `4`                        | Space on each side of an axis title            |

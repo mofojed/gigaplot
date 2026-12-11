@@ -365,6 +365,12 @@ export interface SeriesDescriptor {
   xAxis?: string;
   /** Id of the y axis the series is drawn against. Defaults to the primary, `y`. */
   yAxis?: string;
+  /**
+   * True to list the series in the legend, dimmed, without drawing it, as
+   * when hidden by clicking its legend entry. Hidden series are not hit by
+   * hover or clicks.
+   */
+  hidden?: boolean;
 }
 
 /** Id of the primary x axis, which series are drawn against by default. */

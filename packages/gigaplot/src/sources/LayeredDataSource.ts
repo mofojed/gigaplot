@@ -61,6 +61,21 @@ interface AxisInfo {
 
 const ID_SEPARATOR = ':';
 
+/**
+ * The layer a series of a {@link LayeredDataSource} comes from, and its id in
+ * that layer's source, or `undefined` for an id it did not make.
+ */
+export function parseLayeredSeriesId(
+  seriesId: string
+): { layer: number; seriesId: string } | undefined {
+  const separator = seriesId.indexOf(ID_SEPARATOR);
+  const layer = Number(seriesId.slice(0, separator));
+  if (separator <= 0 || !Number.isInteger(layer)) {
+    return undefined;
+  }
+  return { layer, seriesId: seriesId.slice(separator + 1) };
+}
+
 function hasText(value: string | undefined): value is string {
   return value != null && value !== '';
 }
@@ -322,14 +337,14 @@ export class LayeredDataSource extends AbstractPlotDataSource {
   async requestSeriesData(
     request: SeriesDataRequest
   ): Promise<SeriesDataResult> {
-    const separator = request.seriesId.indexOf(ID_SEPARATOR);
-    const layer = this.layers[Number(request.seriesId.slice(0, separator))];
-    if (separator < 0 || layer == null) {
+    const parsed = parseLayeredSeriesId(request.seriesId);
+    const layer = parsed != null ? this.layers[parsed.layer] : undefined;
+    if (parsed == null || layer == null) {
       throw new Error(`Unknown series ${request.seriesId}`);
     }
     return layer.source.requestSeriesData({
       ...request,
-      seriesId: request.seriesId.slice(separator + 1),
+      seriesId: parsed.seriesId,
     });
   }
 

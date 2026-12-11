@@ -17,6 +17,8 @@ export interface PieLayoutOptions {
    * Defaults to 0.
    */
   rotation?: number;
+  /** Labels left out, as if they had no rows, such as those hidden in the legend. */
+  hidden?: ReadonlySet<string>;
 }
 
 /** A slice of a pie, as laid out. */
@@ -68,7 +70,12 @@ const FULL_PIE_TEXT_RADIUS = 0.6;
  */
 export function layoutPie(
   data: SeriesData | undefined,
-  { sort = true, direction = 'clockwise', rotation = 0 }: PieLayoutOptions = {}
+  {
+    sort = true,
+    direction = 'clockwise',
+    rotation = 0,
+    hidden,
+  }: PieLayoutOptions = {}
 ): PieLayout {
   const totals = new Map<string, number>();
   const labels = data?.labels;
@@ -77,7 +84,9 @@ export function layoutPie(
       const value = data.y[i];
       if (value > 0 && Number.isFinite(value)) {
         const label = labels[i] ?? '';
-        totals.set(label, (totals.get(label) ?? 0) + value);
+        if (hidden == null || !hidden.has(label)) {
+          totals.set(label, (totals.get(label) ?? 0) + value);
+        }
       }
     }
   }

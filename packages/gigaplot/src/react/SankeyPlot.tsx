@@ -32,6 +32,8 @@ export interface SankeyPlotProps extends SankeyOptions {
   onFrame?: () => void;
   /** Called when the node or link under the cursor changes, including to none. */
   onHover?: (hover: SankeyHover | undefined) => void;
+  /** Called for a click on a node or link, with what was clicked. */
+  onClick?: (target: SankeyHover) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -54,14 +56,16 @@ export function SankeyPlot({
   onRendererChanged,
   onFrame,
   onHover,
+  onClick,
   onError,
 }: SankeyPlotProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<SankeyView | null>(null);
 
   // Latest values are read through refs so changing them does not recreate the view
-  const callbacksRef = useRef({ onRendererChanged, onFrame, onHover, onError });
-  callbacksRef.current = { onRendererChanged, onFrame, onHover, onError };
+  const callbacks = { onRendererChanged, onFrame, onHover, onClick, onError };
+  const callbacksRef = useRef(callbacks);
+  callbacksRef.current = callbacks;
   const initialRef = useRef({ theme, tooltip, animation, nodeAlign });
   initialRef.current = { theme, tooltip, animation, nodeAlign };
 
@@ -89,6 +93,9 @@ export function SankeyPlot({
       );
       sankeyView.addEventListener('frame', () =>
         callbacksRef.current.onFrame?.()
+      );
+      sankeyView.addEventListener('click', target =>
+        callbacksRef.current.onClick?.(target)
       );
       sankeyView.initialize().catch(error => {
         callbacksRef.current.onError?.(error);

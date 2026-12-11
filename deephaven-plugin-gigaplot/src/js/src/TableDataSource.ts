@@ -452,6 +452,14 @@ export class TableDataSource extends StaticDataSource {
 
   private rowTicks = createCategoryTicks(this.getRowLabel, GANTT_ROW_OPTIONS);
 
+  /**
+   * The category of a `gantt` plot's row, by its y, which counts down from
+   * 0 at the top, if its label is loaded. Rows in view always are.
+   */
+  getCategory(row: number): string | undefined {
+    return this.rowLabels.get(-Math.round(row));
+  }
+
   private rowFormatter = createCategoryFormatter(
     this.getRowLabel,
     GANTT_ROW_OPTIONS,

@@ -10,7 +10,13 @@ import {
 } from "gigaplot";
 import PieTableSource from "./PieTableSource";
 import { useAnimationOptions, type AnimationProp } from "./animationOptions";
+import {
+  toServerPieClick,
+  toServerPieLegendClick,
+  type ServerCallback,
+} from "./plotEvents";
 import { useFetchedTable } from "./useFetchedTable";
+import { useServerEvent, useServerLegendClick } from "./useServerEvents";
 
 const CONTAINER_STYLE = {
   position: "relative",
@@ -45,6 +51,13 @@ export interface PieGigaplotViewProps {
   legendPosition?: PlotLegendPosition | null;
   /** Animates changes as the table ticks. See `AnimationProp`. */
   animation?: AnimationProp;
+  /** Called with the slice clicked. See `toServerPieClick`. */
+  onClick?: ServerCallback | null;
+  /**
+   * Called for a click on a legend entry, which hides or shows its slices
+   * once it returns, unless it returns `False`.
+   */
+  onLegendClick?: ServerCallback | null;
 }
 
 export function PieGigaplotView({
@@ -61,8 +74,15 @@ export function PieGigaplotView({
   tooltip,
   legendPosition,
   animation,
+  onClick,
+  onLegendClick,
 }: PieGigaplotViewProps): JSX.Element {
   const dh = useApi();
+  const handleClick = useServerEvent(onClick, toServerPieClick);
+  const handleLegendClick = useServerLegendClick(
+    onLegendClick,
+    toServerPieLegendClick,
+  );
   const animationOptions = useAnimationOptions(animation);
   const [error, setError] = useState<unknown>(null);
 
@@ -113,6 +133,8 @@ export function PieGigaplotView({
           tooltip={tooltip ?? undefined}
           legendPosition={legendPosition ?? undefined}
           animation={animationOptions}
+          onClick={handleClick}
+          onLegendClick={handleLegendClick}
           onError={setError}
         />
       )}

@@ -359,7 +359,8 @@ export function findHover({
   let nearestGantt = Infinity;
   for (let i = 0; i < shape.series.length; i += 1) {
     const descriptor = shape.series[i];
-    const data = getSeriesData(descriptor.id);
+    const data =
+      descriptor.hidden === true ? undefined : getSeriesData(descriptor.id);
     if (data != null && data.length > 0) {
       const seriesViewport = seriesViewports?.get(descriptor.id);
       const at = seriesViewport != null ? locate(seriesViewport) : primary;

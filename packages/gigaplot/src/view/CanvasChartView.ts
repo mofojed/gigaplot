@@ -21,6 +21,13 @@ import {
 } from '../theme/PlotTheme';
 import { observeThemeChanges } from '../theme/observeThemeChanges';
 import {
+  createLegendClickEvent,
+  isolateHidden,
+  setsEqual,
+  toggleHidden,
+  type PlotLegendClickEvent,
+} from './legendInteraction';
+import {
   resolveAnimationOptions,
   type PlotAnimationOptions,
   type ResolvedAnimationOptions,
@@ -41,6 +48,9 @@ export const CANVAS_CHART_RENDERER_NAME = 'canvas';
  * names never repeat does not grow without bound.
  */
 const MAX_REMEMBERED_COLORS = 10_000;
+
+/** A press that moves farther than this many pixels is not a click. */
+const CLICK_SLOP_PIXELS = 4;
 
 export interface CanvasChartViewOptions {
   /** Applied on top of the theme read from the Deephaven chart CSS variables. */
@@ -67,7 +77,24 @@ export interface CanvasChartViewEventMap<THover> {
   idle: Record<string, never>;
   /** Fired when what is under the cursor changes, including to nothing. */
   hover: { hover: THover | undefined };
+  /** A click on something drawn, such as a slice, with what it is. */
+  click: THover;
+  /**
+   * A click on a legend entry, which shows or hides what it lists unless
+   * prevented. Fires for the first click of a double click.
+   */
+  legendclick: PlotLegendClickEvent;
+  /** A double click on a legend entry, which shows it alone unless prevented. */
+  legenddoubleclick: PlotLegendClickEvent;
+  /** The legend entries hidden changed, with the ids of those hidden now. */
+  visibilitychanged: { hiddenSeries: string[] };
   error: { error: unknown };
+}
+
+/** An entry of a chart's legend. */
+export interface CanvasChartLegendItem {
+  id: string;
+  name: string;
 }
 
 /**
@@ -123,6 +150,15 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
 
   private hover: THover | undefined;
 
+  /** Ids of the legend entries hidden, which are not drawn. */
+  protected hidden: ReadonlySet<string> = new Set();
+
+  /** Where the last press started, and the legend entry under it. */
+  private press: { x: number; y: number; legendItem?: string } | undefined;
+
+  /** The legend entry last clicked, which a second click double clicks. */
+  private lastLegendClick: string | undefined;
+
   private frame: number | undefined;
 
   private dirty = false;
@@ -156,6 +192,22 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
     return 0;
   }
 
+  /** The legend entry at a point, in pixels from the container, if any. */
+  // eslint-disable-next-line class-methods-use-this, @typescript-eslint/no-unused-vars
+  protected findLegendItemAt(x: number, y: number): string | undefined {
+    return undefined;
+  }
+
+  /** The entries of the legend last drawn, in order. Empty with no legend. */
+  // eslint-disable-next-line class-methods-use-this
+  protected getLegendItems(): readonly CanvasChartLegendItem[] {
+    return [];
+  }
+
+  /** Called just before the entries hidden change, to animate from. */
+  // eslint-disable-next-line class-methods-use-this
+  protected beforeHiddenChange(): void {}
+
   /** Names the chart in errors, such as "pie". */
   protected abstract readonly chartName: string;
 
@@ -180,6 +232,8 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
     this.handleSourceError = this.handleSourceError.bind(this);
     this.handlePointerMove = this.handlePointerMove.bind(this);
     this.handlePointerLeave = this.handlePointerLeave.bind(this);
+    this.handlePress = this.handlePress.bind(this);
+    this.handleClick = this.handleClick.bind(this);
     this.renderFrame = this.renderFrame.bind(this);
     this.refreshTheme = this.refreshTheme.bind(this);
 
@@ -285,6 +339,8 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
     this.observeSize();
     this.container.addEventListener('pointermove', this.handlePointerMove);
     this.container.addEventListener('pointerleave', this.handlePointerLeave);
+    this.container.addEventListener('pointerdown', this.handlePress);
+    this.container.addEventListener('click', this.handleClick);
     this.scheduleDataRequest();
   }
 
@@ -329,6 +385,42 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
 
   getHover(): THover | undefined {
     return this.hover;
+  }
+
+  /** Ids of the legend entries hidden, such as a pie's slice labels. */
+  getHiddenSeries(): string[] {
+    return Array.from(this.hidden);
+  }
+
+  /** Hides the legend entries with these ids, and shows every other. */
+  setHiddenSeries(ids: Iterable<string>): void {
+    const hidden = new Set(ids);
+    if (setsEqual(hidden, this.hidden)) {
+      return;
+    }
+    this.beforeHiddenChange();
+    this.hidden = hidden;
+    this.invalidate();
+    this.emit('visibilitychanged', { hiddenSeries: this.getHiddenSeries() });
+  }
+
+  /** Hides a legend entry if shown, or shows it if hidden. */
+  toggleSeries(id: string): void {
+    this.setHiddenSeries(toggleHidden(this.hidden, id));
+  }
+
+  /**
+   * Shows a legend entry alone, or every entry if the others are all hidden
+   * already.
+   */
+  isolateSeries(id: string): void {
+    this.setHiddenSeries(
+      isolateHidden(
+        this.hidden,
+        id,
+        this.getLegendItems().map(item => item.id)
+      )
+    );
   }
 
   /** The series of the shape this chart draws, in order. */
@@ -618,21 +710,86 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
     this.emit('error', { error });
   }
 
-  private handlePointerMove(event: PointerEvent): void {
+  /** A point in pixels from the container, from a pointer event. */
+  private toContainerPoint(event: MouseEvent): { x: number; y: number } {
     const rect = this.container.getBoundingClientRect();
-    this.pointer = {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    };
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  private handlePointerMove(event: PointerEvent): void {
+    const point = this.toContainerPoint(event);
+    const isOverLegend = this.findLegendItemAt(point.x, point.y) != null;
+    this.container.style.cursor = isOverLegend ? 'pointer' : '';
+    this.pointer = isOverLegend ? undefined : point;
     this.invalidateHover();
   }
 
   private handlePointerLeave(): void {
+    this.container.style.cursor = '';
     if (this.pointer == null) {
       return;
     }
     this.pointer = undefined;
     this.invalidateHover();
+  }
+
+  private handlePress(event: PointerEvent): void {
+    const point = this.toContainerPoint(event);
+    this.press = {
+      ...point,
+      legendItem: this.findLegendItemAt(point.x, point.y),
+    };
+  }
+
+  /**
+   * A click on a legend entry shows or hides it, and a second click on it,
+   * as the browser counts a double click, isolates it. A click on something
+   * drawn reports it.
+   */
+  private handleClick(event: MouseEvent): void {
+    const { press } = this;
+    const point = this.toContainerPoint(event);
+    if (
+      press == null ||
+      Math.hypot(point.x - press.x, point.y - press.y) > CLICK_SLOP_PIXELS
+    ) {
+      return;
+    }
+    const legendItem = this.findLegendItemAt(point.x, point.y);
+    if (legendItem != null) {
+      if (legendItem === press.legendItem) {
+        this.clickLegendItem(
+          legendItem,
+          event.detail >= 2 && legendItem === this.lastLegendClick
+        );
+      }
+      return;
+    }
+    this.lastLegendClick = undefined;
+    if (this.hasListeners('click')) {
+      const hit = this.findHoverAt(point.x, point.y);
+      if (hit != null) {
+        this.emit('click', hit);
+      }
+    }
+  }
+
+  private clickLegendItem(id: string, isDouble: boolean): void {
+    const item = this.getLegendItems().find(entry => entry.id === id);
+    if (item == null) {
+      return;
+    }
+    this.lastLegendClick = isDouble ? undefined : id;
+    const event = createLegendClickEvent(id, item.name, this.hidden);
+    this.emit(isDouble ? 'legenddoubleclick' : 'legendclick', event);
+    if (event.defaultPrevented) {
+      return;
+    }
+    if (isDouble) {
+      this.isolateSeries(id);
+    } else {
+      this.toggleSeries(id);
+    }
   }
 
   destroy(): void {
@@ -651,6 +808,8 @@ export abstract class CanvasChartView<THover> extends PlotEventEmitter<
     this.resizeObserver?.disconnect();
     this.container.removeEventListener('pointermove', this.handlePointerMove);
     this.container.removeEventListener('pointerleave', this.handlePointerLeave);
+    this.container.removeEventListener('pointerdown', this.handlePress);
+    this.container.removeEventListener('click', this.handleClick);
     this.source.removeEventListener('shapechanged', this.handleShapeChanged);
     this.source.removeEventListener('datachanged', this.handleDataChanged);
     this.source.removeEventListener('error', this.handleSourceError);

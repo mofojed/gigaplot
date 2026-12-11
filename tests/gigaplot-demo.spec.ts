@@ -151,6 +151,43 @@ test("moves the legend beside the plot", async ({ page }) => {
   await expect.poll(getAreaRight).toBe(overlayRight);
 });
 
+test("hides a series when its legend entry is clicked, and shows it again", async ({
+  page,
+}) => {
+  await page.getByTestId("renderer-select").selectOption("canvas");
+  await page.getByTestId("legend-select").selectOption("right");
+  await expectReady(page);
+  const canvas = page.locator(DATA_CANVAS);
+  const { areaRight, areaTop } = await canvas.evaluate(
+    (element: HTMLCanvasElement) => ({
+      areaRight: element.offsetLeft + element.offsetWidth,
+      areaTop: element.offsetTop,
+    }),
+  );
+  const plot = await page.locator(PLOT).boundingBox();
+  // The first entry's swatch, a legend item gap right of the plot area
+  const entry = {
+    x: (plot?.x ?? 0) + areaRight + 16 + 4,
+    y: (plot?.y ?? 0) + areaTop + 9,
+  };
+  await expect
+    .poll(() =>
+      sampleLayer(page, "legend", [[areaRight + 16 + 4, areaTop + 9]]),
+    )
+    .toEqual(["#74d6e1"]);
+  const shown = await canvas.screenshot();
+
+  await page.mouse.click(entry.x, entry.y);
+  await expect
+    .poll(async () => (await canvas.screenshot()).equals(shown))
+    .toBe(false);
+
+  await page.mouse.click(entry.x, entry.y);
+  await expect
+    .poll(async () => (await canvas.screenshot()).equals(shown))
+    .toBe(true);
+});
+
 test("renders 64 plots at once", async ({ page }) => {
   await page.getByTestId("renderer-select").selectOption("canvas");
   await page.getByTestId("example-many").click();

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping, Sequence, TypedDict, Union
+from typing import Any, Callable, Literal, Mapping, Sequence, TypedDict, Union
 
 from deephaven import agg, merge, new_table, ui
 from deephaven import updateby as uby
 from deephaven.column import string_col
 from deephaven.table import Table
-from deephaven.time import to_j_duration
+from deephaven.time import to_j_duration, to_j_instant
 from deephaven.ui.elements import FunctionElement
 
 from .scales import MercatorScale, Scale, ScaleLike, _parse_scale
@@ -29,14 +29,17 @@ __all__ = [
     "AxisRef",
     "AxisSide",
     "Camera",
+    "ClickHandler",
     "Fill",
     "GradientStop",
+    "LegendClickHandler",
     "LegendPosition",
     "LinearGradient",
     "PieDirection",
     "PieTextPart",
     "Plot",
     "PointScaling",
+    "RelayoutHandler",
     "SankeyNodeAlign",
     "TooltipPart",
     "Wheel",
@@ -140,6 +143,90 @@ Whether what a plot draws moves to its new place when the table changes,
 rather than jumping: True for the default duration, False for none, or how
 long it takes, in milliseconds.
 """
+
+
+ClickHandler = Callable[[dict[str, Any]], Any]
+"""
+Called with a dict describing a click on a plot. Instants in it are Java
+Instants.
+"""
+
+LegendClickHandler = Callable[[dict[str, Any]], Any]
+"""
+Called with a dict describing a click on a legend entry. Returning False
+keeps the series as they are.
+"""
+
+RelayoutHandler = Callable[[dict[str, Any]], Any]
+"""
+Called with the range each axis of a plot shows, as ``[min, max]`` by axis
+name, once a zoom, pan, or reset settles.
+"""
+
+# Keys of an event from the client whose strings are Instants, sent as epoch
+# nanoseconds, which a float cannot hold exactly
+_INSTANT_KEYS = frozenset(("x", "y", "x_end", "open", "high", "low", "close", "value"))
+
+
+def _from_client_value(value: Any) -> Any:
+    return to_j_instant(int(value)) if isinstance(value, str) else value
+
+
+def _from_client_point(point: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: _from_client_value(value) if key in _INSTANT_KEYS else value
+        for key, value in point.items()
+    }
+
+
+def _from_client_click(event: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **_from_client_point(event),
+        "points": [_from_client_point(point) for point in event.get("points", [])],
+    }
+
+
+def _from_client_relayout(event: dict[str, Any]) -> dict[str, Any]:
+    return {
+        axis_id: [_from_client_value(value) for value in axis_range]
+        for axis_id, axis_range in event.items()
+    }
+
+
+def _from_client_event(event: dict[str, Any]) -> dict[str, Any]:
+    return dict(event)
+
+
+def _check_handler(name: str, handler: Any) -> None:
+    if handler is not None and not callable(handler):
+        raise ValueError(f"{name} must be callable, got {handler!r}")
+
+
+def _client_handler(
+    handler: Callable[[dict[str, Any]], Any] | None,
+    convert: Callable[[dict[str, Any]], dict[str, Any]],
+) -> Callable[[dict[str, Any]], bool | None] | None:
+    """
+    Wraps a handler for the client: converts what it is sent, and returns
+    only False, which a legend click reads as keeping the series as they
+    are, since anything else returned would have to be sent back as JSON.
+    """
+    if handler is None:
+        return None
+
+    def call(event: dict[str, Any]) -> bool | None:
+        return False if handler(convert(event)) is False else None
+
+    return call
+
+
+@dataclass(frozen=True)
+class _Events:
+    """The event handlers of a plot."""
+
+    on_click: ClickHandler | None = None
+    on_legend_click: LegendClickHandler | None = None
+    on_relayout: RelayoutHandler | None = None
 
 
 def _parse_animation(animation: Animation | None) -> bool | float | None:
@@ -556,6 +643,7 @@ class _ResolvedPlot:
     legend_position: LegendPosition
     wheel: Wheel | None
     animation: Animation | None
+    events: _Events
 
 
 def _parse_axis_scale(axis_id: str, dimension: str, scale: ScaleLike) -> Scale | None:
@@ -685,6 +773,9 @@ def _resolve_plot(plot: Plot) -> _ResolvedPlot:
     if plot.wheel is not None and plot.wheel not in _WHEELS:
         raise ValueError(f"wheel must be one of {list(_WHEELS)}, got {plot.wheel!r}")
     animation = _parse_animation(plot.animation)
+    _check_handler("on_click", plot.on_click)
+    _check_handler("on_legend_click", plot.on_legend_click)
+    _check_handler("on_relayout", plot.on_relayout)
     return _ResolvedPlot(
         layers=named,
         axes=tuple(axes.items()),
@@ -693,6 +784,7 @@ def _resolve_plot(plot: Plot) -> _ResolvedPlot:
         legend_position=legend_position,
         wheel=plot.wheel,
         animation=animation,
+        events=_Events(plot.on_click, plot.on_legend_click, plot.on_relayout),
     )
 
 
@@ -715,6 +807,9 @@ class Plot(FunctionElement):
         key: str | None = None,
         wheel: Wheel | None = None,
         animation: Animation | None = None,
+        on_click: ClickHandler | None = None,
+        on_legend_click: LegendClickHandler | None = None,
+        on_relayout: RelayoutHandler | None = None,
     ):
         self.layers = tuple(layers)
         self.x_axes = dict(x_axes or {})
@@ -724,6 +819,9 @@ class Plot(FunctionElement):
         self.legend_position = legend_position
         self.wheel = wheel
         self.animation = animation
+        self.on_click = on_click
+        self.on_legend_click = on_legend_click
+        self.on_relayout = on_relayout
         if not self.layers:
             raise ValueError("A plot needs at least one layer")
         # Resolved now, so mistakes are reported where they were made
@@ -747,6 +845,9 @@ def layer(
     key: str | None = None,
     wheel: Wheel | None = None,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
+    on_relayout: RelayoutHandler | None = None,
 ) -> Plot:
     """
     Draw plots on top of each other, such as a line over a scatter, or series
@@ -803,6 +904,25 @@ def layer(
         animation: Whether the plots move to their new places when their
             tables change: True, False, or a duration in milliseconds.
             Defaults to the first plot's, and then to False.
+        on_click: Called when the plot area is clicked, not dragged, with a
+            dict: ``x`` and ``y``, where it was on the first axes, and
+            ``points``, what the tooltip shows there. Each point is a dict of
+            its ``series``, ``layer`` (its index in a :func:`layer`),
+            ``type``, ``x``, and ``y``; ``open``, ``high``, ``low``, and
+            ``close`` for bars; ``x_end`` and ``category`` for gantt bars;
+            and ``name`` and ``value`` for map regions. Instants are Java
+            Instants.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``series``, ``layer``, and whether it was ``hidden``.
+            Clicking an entry hides or shows its series, and double clicking
+            shows it alone, or every series again. Return False to keep the
+            series as they are.
+        on_relayout: Called once a zoom, pan, or reset settles, with the
+            range each axis shows, as ``[min, max]`` by axis name: "x" and
+            "y", and any others, such as "y2". Not called as the plot follows
+            a ticking table.
+
+            Each handler defaults to the first plot's.
 
     Returns:
         The layered plot.
@@ -844,6 +964,9 @@ def layer(
         key=key,
         wheel=first("wheel", wheel),
         animation=first("animation", animation),
+        on_click=first("on_click", on_click),
+        on_legend_click=first("on_legend_click", on_legend_click),
+        on_relayout=first("on_relayout", on_relayout),
     )
 
 
@@ -1095,6 +1218,11 @@ def _layered(plot: _ResolvedPlot) -> ui.BaseElement:
         legend_position=plot.legend_position,
         wheel=plot.wheel,
         animation=plot.animation,
+        on_click=_client_handler(plot.events.on_click, _from_client_click),
+        on_legend_click=_client_handler(
+            plot.events.on_legend_click, _from_client_event
+        ),
+        on_relayout=_client_handler(plot.events.on_relayout, _from_client_relayout),
         # The client defaults titles that are None to the first layer's column
         axes={
             axis_id: {"side": resolved.side, "title": resolved.title}
@@ -1111,6 +1239,7 @@ def _single(
     legend_position: LegendPosition | None,
     wheel: Wheel | None = None,
     animation: Animation | None = None,
+    events: _Events = _Events(),
 ) -> Plot:
     return Plot(
         [layer],
@@ -1119,6 +1248,9 @@ def _single(
         legend_position=legend_position,
         wheel=wheel,
         animation=animation,
+        on_click=events.on_click,
+        on_legend_click=events.on_legend_click,
+        on_relayout=events.on_relayout,
     )
 
 
@@ -1137,6 +1269,9 @@ def line(
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
+    on_relayout: RelayoutHandler | None = None,
 ) -> Plot:
     """
     Plot columns of a table as lines. The table should be sorted by x. Hovering
@@ -1186,6 +1321,23 @@ def line(
             changes, rather than jump: True for the default of 300
             milliseconds, or how long they take, in milliseconds. Zooming,
             panning, and resizing never animate. Defaults to False.
+        on_click: Called when the plot area is clicked, not dragged, with a
+            dict: ``x`` and ``y``, where it was on the first axes, and
+            ``points``, what the tooltip shows there. Each point is a dict of
+            its ``series``, ``layer`` (its index in a :func:`layer`),
+            ``type``, ``x``, and ``y``; ``open``, ``high``, ``low``, and
+            ``close`` for bars; ``x_end`` and ``category`` for gantt bars;
+            and ``name`` and ``value`` for map regions. Instants are Java
+            Instants.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``series``, ``layer``, and whether it was ``hidden``.
+            Clicking an entry hides or shows its series, and double clicking
+            shows it alone, or every series again. Return False to keep the
+            series as they are.
+        on_relayout: Called once a zoom, pan, or reset settles, with the
+            range each axis shows, as ``[min, max]`` by axis name: "x" and
+            "y", and any others, such as "y2". Not called as the plot follows
+            a ticking table.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1208,6 +1360,7 @@ def line(
         tooltip,
         legend_position,
         animation=animation,
+        events=_Events(on_click, on_legend_click, on_relayout),
     )
 
 
@@ -1226,6 +1379,9 @@ def scatter(
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
+    on_relayout: RelayoutHandler | None = None,
 ) -> Plot:
     """
     Plot columns of a table as points. Hovering needs the cursor over a point.
@@ -1274,6 +1430,23 @@ def scatter(
             changes, rather than jump: True for the default of 300
             milliseconds, or how long they take, in milliseconds. Zooming,
             panning, and resizing never animate. Defaults to False.
+        on_click: Called when the plot area is clicked, not dragged, with a
+            dict: ``x`` and ``y``, where it was on the first axes, and
+            ``points``, what the tooltip shows there. Each point is a dict of
+            its ``series``, ``layer`` (its index in a :func:`layer`),
+            ``type``, ``x``, and ``y``; ``open``, ``high``, ``low``, and
+            ``close`` for bars; ``x_end`` and ``category`` for gantt bars;
+            and ``name`` and ``value`` for map regions. Instants are Java
+            Instants.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``series``, ``layer``, and whether it was ``hidden``.
+            Clicking an entry hides or shows its series, and double clicking
+            shows it alone, or every series again. Return False to keep the
+            series as they are.
+        on_relayout: Called once a zoom, pan, or reset settles, with the
+            range each axis shows, as ``[min, max]`` by axis name: "x" and
+            "y", and any others, such as "y2". Not called as the plot follows
+            a ticking table.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1296,6 +1469,7 @@ def scatter(
         tooltip,
         legend_position,
         animation=animation,
+        events=_Events(on_click, on_legend_click, on_relayout),
     )
 
 
@@ -1317,6 +1491,9 @@ def area(
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
+    on_relayout: RelayoutHandler | None = None,
 ) -> Plot:
     """
     Plot columns of a table as filled areas. Like ``deephaven.plot.express``,
@@ -1378,6 +1555,23 @@ def area(
         animation: Move areas to their new heights when the table changes,
             rather than jump: True for the default of 300 milliseconds, or how
             long it takes, in milliseconds. Defaults to False.
+        on_click: Called when the plot area is clicked, not dragged, with a
+            dict: ``x`` and ``y``, where it was on the first axes, and
+            ``points``, what the tooltip shows there. Each point is a dict of
+            its ``series``, ``layer`` (its index in a :func:`layer`),
+            ``type``, ``x``, and ``y``; ``open``, ``high``, ``low``, and
+            ``close`` for bars; ``x_end`` and ``category`` for gantt bars;
+            and ``name`` and ``value`` for map regions. Instants are Java
+            Instants.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``series``, ``layer``, and whether it was ``hidden``.
+            Clicking an entry hides or shows its series, and double clicking
+            shows it alone, or every series again. Return False to keep the
+            series as they are.
+        on_relayout: Called once a zoom, pan, or reset settles, with the
+            range each axis shows, as ``[min, max]`` by axis name: "x" and
+            "y", and any others, such as "y2". Not called as the plot follows
+            a ticking table.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1412,6 +1606,7 @@ def area(
         tooltip,
         legend_position,
         animation=animation,
+        events=_Events(on_click, on_legend_click, on_relayout),
     )
 
 
@@ -1434,6 +1629,7 @@ def _bars(
     x_axis: AxisRef | None,
     y_axis: AxisRef | None,
     animation: Animation | None = None,
+    events: _Events = _Events(),
 ) -> Plot:
     ohlc = tuple(tuple(columns) for columns in _ohlc_columns(open, high, low, close))
     return _single(
@@ -1455,6 +1651,7 @@ def _bars(
         tooltip,
         legend_position,
         animation=animation,
+        events=events,
     )
 
 
@@ -1476,6 +1673,9 @@ def ohlc(
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
+    on_relayout: RelayoutHandler | None = None,
 ) -> Plot:
     """
     Plot open, high, low, and close values as OHLC bars: a line from low to
@@ -1532,6 +1732,23 @@ def ohlc(
         animation: Move bars to their new prices when the table changes, rather
             than jump: True for the default of 300 milliseconds, or how long it
             takes, in milliseconds. Defaults to False.
+        on_click: Called when the plot area is clicked, not dragged, with a
+            dict: ``x`` and ``y``, where it was on the first axes, and
+            ``points``, what the tooltip shows there. Each point is a dict of
+            its ``series``, ``layer`` (its index in a :func:`layer`),
+            ``type``, ``x``, and ``y``; ``open``, ``high``, ``low``, and
+            ``close`` for bars; ``x_end`` and ``category`` for gantt bars;
+            and ``name`` and ``value`` for map regions. Instants are Java
+            Instants.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``series``, ``layer``, and whether it was ``hidden``.
+            Clicking an entry hides or shows its series, and double clicking
+            shows it alone, or every series again. Return False to keep the
+            series as they are.
+        on_relayout: Called once a zoom, pan, or reset settles, with the
+            range each axis shows, as ``[min, max]`` by axis name: "x" and
+            "y", and any others, such as "y2". Not called as the plot follows
+            a ticking table.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1554,6 +1771,7 @@ def ohlc(
         x_axis,
         y_axis,
         animation,
+        _Events(on_click, on_legend_click, on_relayout),
     )
 
 
@@ -1575,6 +1793,9 @@ def candlestick(
     x_axis: AxisRef | None = None,
     y_axis: AxisRef | None = None,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
+    on_relayout: RelayoutHandler | None = None,
 ) -> Plot:
     """
     Plot open, high, low, and close values as candlesticks: a line from low to
@@ -1631,6 +1852,23 @@ def candlestick(
         animation: Move candles to their new prices when the table changes,
             rather than jump: True for the default of 300 milliseconds, or how
             long it takes, in milliseconds. Defaults to False.
+        on_click: Called when the plot area is clicked, not dragged, with a
+            dict: ``x`` and ``y``, where it was on the first axes, and
+            ``points``, what the tooltip shows there. Each point is a dict of
+            its ``series``, ``layer`` (its index in a :func:`layer`),
+            ``type``, ``x``, and ``y``; ``open``, ``high``, ``low``, and
+            ``close`` for bars; ``x_end`` and ``category`` for gantt bars;
+            and ``name`` and ``value`` for map regions. Instants are Java
+            Instants.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``series``, ``layer``, and whether it was ``hidden``.
+            Clicking an entry hides or shows its series, and double clicking
+            shows it alone, or every series again. Return False to keep the
+            series as they are.
+        on_relayout: Called once a zoom, pan, or reset settles, with the
+            range each axis shows, as ``[min, max]`` by axis name: "x" and
+            "y", and any others, such as "y2". Not called as the plot follows
+            a ticking table.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1653,6 +1891,7 @@ def candlestick(
         x_axis,
         y_axis,
         animation,
+        _Events(on_click, on_legend_click, on_relayout),
     )
 
 
@@ -1679,6 +1918,9 @@ def gantt(
     visible_span: Any = None,
     wheel: Wheel | None = None,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
+    on_relayout: RelayoutHandler | None = None,
 ) -> Plot:
     """
     Plot each row of a table as a bar from its start to its end, in a row
@@ -1773,6 +2015,23 @@ def gantt(
             changes, rather than jump: True for the default of 300
             milliseconds, or how long it takes, in milliseconds. Defaults to
             False.
+        on_click: Called when the plot area is clicked, not dragged, with a
+            dict: ``x`` and ``y``, where it was on the first axes, and
+            ``points``, what the tooltip shows there. Each point is a dict of
+            its ``series``, ``layer`` (its index in a :func:`layer`),
+            ``type``, ``x``, and ``y``; ``open``, ``high``, ``low``, and
+            ``close`` for bars; ``x_end`` and ``category`` for gantt bars;
+            and ``name`` and ``value`` for map regions. Instants are Java
+            Instants.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``series``, ``layer``, and whether it was ``hidden``.
+            Clicking an entry hides or shows its series, and double clicking
+            shows it alone, or every series again. Return False to keep the
+            series as they are.
+        on_relayout: Called once a zoom, pan, or reset settles, with the
+            range each axis shows, as ``[min, max]`` by axis name: "x" and
+            "y", and any others, such as "y2". Not called as the plot follows
+            a ticking table.
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
     """
@@ -1829,6 +2088,7 @@ def gantt(
         legend_position,
         wheel,
         animation,
+        _Events(on_click, on_legend_click, on_relayout),
     )
 
 
@@ -1853,6 +2113,9 @@ def choropleth(
     border_width: float | None = None,
     wheel: Wheel | None = None,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
+    on_relayout: RelayoutHandler | None = None,
 ) -> Plot:
     """
     Color the regions of a map, such as countries or counties, by a value
@@ -1929,6 +2192,23 @@ def choropleth(
         animation: Fade regions to their new colors when the table changes,
             rather than jump: True for the default of 300 milliseconds, or how
             long it takes, in milliseconds. Defaults to False.
+        on_click: Called when the plot area is clicked, not dragged, with a
+            dict: ``x`` and ``y``, where it was on the first axes, and
+            ``points``, what the tooltip shows there. Each point is a dict of
+            its ``series``, ``layer`` (its index in a :func:`layer`),
+            ``type``, ``x``, and ``y``; ``open``, ``high``, ``low``, and
+            ``close`` for bars; ``x_end`` and ``category`` for gantt bars;
+            and ``name`` and ``value`` for map regions. Instants are Java
+            Instants.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``series``, ``layer``, and whether it was ``hidden``.
+            Clicking an entry hides or shows its series, and double clicking
+            shows it alone, or every series again. Return False to keep the
+            series as they are.
+        on_relayout: Called once a zoom, pan, or reset settles, with the
+            range each axis shows, as ``[min, max]`` by axis name: "x" and
+            "y", and any others, such as "y2". Not called as the plot follows
+            a ticking table.
 
     Returns:
         The plot, to render, or to draw with others with :func:`layer`.
@@ -2003,6 +2283,7 @@ def choropleth(
         legend_position,
         wheel,
         animation,
+        _Events(on_click, on_legend_click, on_relayout),
     )
 
 
@@ -2445,6 +2726,8 @@ def pie(
     tooltip: bool = True,
     legend_position: LegendPosition = "right",
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
+    on_legend_click: LegendClickHandler | None = None,
 ) -> ui.BaseElement:
     """
     Plot the share of a total each category of a table has, as the slices of
@@ -2505,6 +2788,14 @@ def pie(
             rather than jump, growing what is new from nothing and shrinking
             what is gone away: True for the default of 300 milliseconds, or how
             long it takes, in milliseconds. Defaults to False.
+        on_click: Called when a slice is clicked, with a dict of its pie's
+            ``series``, and its ``label``, ``value``, and ``fraction`` of the
+            total.
+        on_legend_click: Called when a legend entry is clicked, with a dict
+            of its ``label`` and whether it was ``hidden``. Clicking an entry
+            hides or shows its slices, and the rest fill the pie; double
+            clicking shows it alone, or every slice again. Return False to
+            keep the slices as they are.
     Returns:
         The plot element.
     """
@@ -2539,6 +2830,8 @@ def pie(
         )
     if not isinstance(tooltip, bool):
         raise ValueError(f"tooltip must be a bool for a pie, got {tooltip!r}")
+    _check_handler("on_click", on_click)
+    _check_handler("on_legend_click", on_legend_click)
     value_label = "count" if values is None else values
     return _pie(
         table,
@@ -2569,6 +2862,8 @@ def pie(
             "tooltip": tooltip,
             "legend_position": legend_position,
             "animation": _parse_animation(animation),
+            "on_click": _client_handler(on_click, _from_client_event),
+            "on_legend_click": _client_handler(on_legend_click, _from_client_event),
         },
     )
 
@@ -2658,6 +2953,7 @@ def sankey(
     max_links: int | None = 1000,
     tooltip: bool = True,
     animation: Animation | None = None,
+    on_click: ClickHandler | None = None,
 ) -> ui.BaseElement:
     """
     Plot flows between categories as a Sankey diagram: a node per category,
@@ -2719,6 +3015,11 @@ def sankey(
             shrinking what is gone away: True for the default of 300
             milliseconds, or how long it takes, in milliseconds. Defaults to
             False.
+        on_click: Called when a node or link is clicked, with a dict of its
+            ``kind``, "node" or "link", and its diagram's ``series``. A node
+            also has its ``label``, and the totals flowing in and out of it,
+            ``value_in`` and ``value_out``. A link has the ``source`` and
+            ``target`` it flows between, and its ``value``.
     Returns:
         The plot element.
     """
@@ -2746,6 +3047,7 @@ def sankey(
         raise ValueError(f"max_links must be a positive int or None, got {max_links!r}")
     if not isinstance(tooltip, bool):
         raise ValueError(f"tooltip must be a bool for a sankey, got {tooltip!r}")
+    _check_handler("on_click", on_click)
     value_label = "count" if value is None else value
     return _sankey(
         table,
@@ -2772,5 +3074,6 @@ def sankey(
             ),
             "tooltip": tooltip,
             "animation": _parse_animation(animation),
+            "on_click": _client_handler(on_click, _from_client_event),
         },
     )

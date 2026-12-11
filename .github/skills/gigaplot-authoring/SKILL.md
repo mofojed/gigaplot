@@ -61,6 +61,12 @@ See `AGENTS.md` for setup, validation, and formatting.
    viewport alone, and anything that maps a series to screen must look its
    viewport up the same way. See "Axes" in `packages/gigaplot/docs/architecture.md`.
 
+10. **Hidden series keep their data and color.** A legend click marks a
+    descriptor of the plot space shape `hidden`. Renderers skip it in their
+    draw loops but keep its data and its colorway index, and hover, clicks,
+    and bar labels pass over it. Anything new that draws or hit tests series
+    must skip hidden ones too.
+
 ## Iterating
 
 The demo app is the fastest loop and needs no Deephaven server:

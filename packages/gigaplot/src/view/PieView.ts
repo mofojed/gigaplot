@@ -8,6 +8,7 @@ import {
 import {
   CANVAS_CHART_RENDERER_NAME,
   CanvasChartView,
+  type CanvasChartLegendItem,
   type CanvasChartViewEventMap,
   type CanvasChartViewOptions,
 } from './CanvasChartView';
@@ -75,6 +76,8 @@ interface LaidOutPie {
   descriptor: SeriesDescriptor;
   layout: PieLayout;
   colors: string[];
+  /** Every label the pie has, hidden or not, in the order they are drawn. */
+  legendLabels: string[];
 }
 
 const DEFAULT_TEXT_INFO: readonly PieTextPart[] = Object.freeze(['percent']);
@@ -115,6 +118,9 @@ export class PieView extends CanvasChartView<PieHover> {
 
   /** The pies of the last frame drawn, which hover tests against. */
   private pies: DrawnPie[] = [];
+
+  /** The entries of the legend last drawn, which clicks test against. */
+  private legendItems: CanvasChartLegendItem[] = [];
 
   /** Each pie as last drawn, which an animation starts from. */
   private drawnLayouts = new Map<string, PieLayout>();
@@ -247,39 +253,70 @@ export class PieView extends CanvasChartView<PieHover> {
         this.tweens.delete(id);
       }
     });
+    const { hidden } = this;
     return series.map(descriptor => {
+      const data = this.data.get(descriptor.id);
+      const full = layoutPie(data, layoutOptions);
       const layout = this.getDrawnLayout(
         descriptor.id,
-        layoutPie(this.data.get(descriptor.id), layoutOptions),
+        hidden.size > 0 ? layoutPie(data, { ...layoutOptions, hidden }) : full,
         now
       );
       this.drawnLayouts.set(descriptor.id, layout);
       const sliceColors = descriptor.style?.sliceColors;
+      // Colors are picked in the order of every label, so hiding a slice
+      // never recolors the others
+      full.slices.forEach(({ label }) =>
+        this.getNamedColor(label, sliceColors)
+      );
       const colors = layout.slices.map(({ label }) =>
         this.getNamedColor(label, sliceColors)
       );
-      return { descriptor, layout, colors };
+      return {
+        descriptor,
+        layout,
+        colors,
+        legendLabels: full.slices.map(({ label }) => label),
+      };
     });
   }
 
-  /** The slices listed in the legend: each label once, in the order drawn. */
-  private static getLegendShape(pies: readonly LaidOutPie[]): PlotShape {
+  /**
+   * The slices listed in the legend: each label once, in the order drawn,
+   * those hidden included, dimmed.
+   */
+  private getLegendShape(pies: readonly LaidOutPie[]): PlotShape {
     const series: SeriesDescriptor[] = [];
     const listed = new Set<string>();
-    pies.forEach(({ layout, colors }) => {
-      layout.slices.forEach(({ label }, i) => {
+    pies.forEach(({ descriptor, legendLabels }) => {
+      const sliceColors = descriptor.style?.sliceColors;
+      legendLabels.forEach(label => {
         if (!listed.has(label)) {
           listed.add(label);
           series.push({
             id: label,
             name: label,
             type: 'pie',
-            style: { color: colors[i] },
+            style: { color: this.getNamedColor(label, sliceColors) },
+            hidden: this.hidden.has(label),
           });
         }
       });
     });
     return { series };
+  }
+
+  protected findLegendItemAt(x: number, y: number): string | undefined {
+    return this.legendPainter.hitTest(x, y);
+  }
+
+  protected getLegendItems(): readonly CanvasChartLegendItem[] {
+    return this.legendItems;
+  }
+
+  /** Slices hidden or shown shrink away or grow, as data changes do. */
+  protected beforeHiddenChange(): void {
+    this.getChartSeries().forEach(({ id }) => this.beforeSeriesDataChange(id));
   }
 
   /** The area the pies are drawn in: the container, less a legend beside it. */
@@ -348,7 +385,8 @@ export class PieView extends CanvasChartView<PieHover> {
   protected paintData(): void {
     const { width, height, theme } = this;
     const laidOut = this.layOutPies();
-    const legendShape = PieView.getLegendShape(laidOut);
+    const legendShape = this.getLegendShape(laidOut);
+    this.legendItems = legendShape.series.map(({ id, name }) => ({ id, name }));
     const area = this.getPlotArea(legendShape);
     // An overlay legend gets a row of its own, rather than covering pies
     const legendRow =

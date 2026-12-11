@@ -78,7 +78,10 @@ export class BarLabelPainter {
     const { width, height, area, shape, theme } = input;
     context.clearRect(0, 0, width, height);
     const labelled = shape.series.filter(
-      series => series.type === 'gantt' && series.style?.barLabels === true
+      series =>
+        series.type === 'gantt' &&
+        series.style?.barLabels === true &&
+        series.hidden !== true
     );
     if (labelled.length === 0 || !(area.width > 0) || !(area.height > 0)) {
       return;

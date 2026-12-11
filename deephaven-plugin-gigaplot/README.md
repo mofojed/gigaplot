@@ -242,6 +242,49 @@ for sym in syms[1:]:
 symbols_plot = gp.line(by_sym, x="Timestamp", y=syms, title="Prices by symbol")
 ```
 
+### Clicks, zooms, and the legend
+
+Click a legend entry to hide its series, and again to show it. Double click an entry to show its series alone, and double click it again to show every series. Hidden series keep their data, so showing them again is instant.
+
+Plots call back into Python, so they can drive other `deephaven.ui` components:
+
+- `on_click` is called when the plot area is clicked, rather than dragged, with a dict of where: `x` and `y` on the first axes, and `points`, what the tooltip shows there. Lines snap to the clicked x, so a click anywhere lists every line's value there, while scatter points, bars, and map regions need the click to be on them. Each point is a dict of its `series`, `layer` (its index in a [`gp.layer`](#layers-and-twin-axes)), `type`, `x`, and `y`, with `open`, `high`, `low`, and `close` for bars, `x_end` and `category` for gantt bars, and `name` and `value` for map regions. Clicks on nothing have no points.
+- `on_legend_click` is called when a legend entry is clicked, with a dict of its `series`, `layer`, and whether it was `hidden`. The series is hidden or shown once it returns. Return `False` to keep the series as they are.
+- `on_relayout` is called once a zoom, pan, or double click reset settles, with the range each axis shows, as `[min, max]` by axis name: `"x"`, `"y"`, and any others, such as `"y2"`. It is not called as a plot follows a ticking table.
+
+`Instant` values arrive as Java `Instant`s, with every nanosecond. Pies and Sankey diagrams take `on_click` too, and pies `on_legend_click`; see [pie charts](#pie-charts) and [Sankey diagrams](#sankey-diagrams).
+
+```python
+from deephaven import ui
+
+@ui.component
+def clickable_averages():
+    clicked, set_clicked = ui.use_state("Click the plot")
+    window, set_window = ui.use_state(None)
+
+    def show_click(event):
+        values = ", ".join(f"{point['series']} {point['y']:.2f}" for point in event["points"])
+        set_clicked(f"{event['x']}: {values}")
+
+    plot = gp.line(
+        prices,
+        x="Timestamp",
+        y=["Price", "Fast", "Slow"],
+        on_click=show_click,
+        # Price always stays visible
+        on_legend_click=lambda event: event["series"] != "Price",
+        on_relayout=lambda ranges: set_window(ranges["x"]),
+    )
+    return ui.flex(
+        ui.text(clicked),
+        ui.text(f"Showing {window[0]} to {window[1]}" if window else "Showing everything"),
+        plot,
+        direction="column",
+    )
+
+clickable_plot = clickable_averages()
+```
+
 ### Animated updates
 
 Pass `animation=True` to any plot, or to `layer`, to move what is drawn to its new place when the table changes rather than jump, or a number for how long it takes, in milliseconds. Points, bars, and areas are paired by row, and move every column they are drawn from, such as a candle's open, high, low, and close, a gantt bar's start and end, or a choropleth region's color. Scatter plots are downsampled in the table's row order so that each point keeps its place as the table ticks. Pie slices are paired by name, and Sankey nodes and links by the names of their ends: what is new grows from nothing, and what is gone shrinks away. Changes that arrive mid flight send points on from where they are, and while the plot follows its data the axes ease to their new ranges too. Zooming, panning, and resizing never animate, and rows appended to a growing table appear in place. Animation is off by default.
@@ -505,7 +548,7 @@ three_axes_plot = gp.layer(
 )
 ```
 
-`gp.layer` takes `title`, `tooltip`, and `legend_position` too, and otherwise uses the first plot's. A layered plot can be layered again.
+`gp.layer` takes `title`, `tooltip`, `legend_position`, and the [event handlers](#clicks-zooms-and-the-legend) too, and otherwise uses the first plot's. A layered plot can be layered again.
 
 ### 3D plots
 
@@ -578,7 +621,7 @@ trades_pie = gp.pie(trades, names="Exchange", title="Trades by exchange")
 
 Values are summed per category on the server, so the table can have any number of rows, and only the slices are sent to the browser. A ticking table updates the pie live: each category keeps its color as its slice grows, shrinks, and changes place, and new categories take the next color. `max_slices`, 100 by default, keeps only the largest categories, and totals the rest in one more slice labelled `other_label`, `"Other"` by default; pass `None` to draw every category.
 
-Slices are ordered from largest to smallest, as in `dx.pie`; pass `sort=False` to keep the order categories first appear in. `direction` (`"clockwise"` or `"counterclockwise"`) and `rotation`, in degrees from 12 o'clock, place them. `hole` cuts out the middle for a donut, and `opacity` fades the slices. `text_info` picks what is written on slices with room for it: `"label"`, `"value"`, and `"percent"`, joined with `+` as in plotly, or `"none"`. `color_discrete_sequence` and `color_discrete_map` color slices in turn and by category, and `labels` renames the values column in tooltips. Hovering a slice outlines it and lists its value and share. The legend is beside the pie by default; pass `legend_position="overlay"` to list it across the top.
+Slices are ordered from largest to smallest, as in `dx.pie`; pass `sort=False` to keep the order categories first appear in. `direction` (`"clockwise"` or `"counterclockwise"`) and `rotation`, in degrees from 12 o'clock, place them. `hole` cuts out the middle for a donut, and `opacity` fades the slices. `text_info` picks what is written on slices with room for it: `"label"`, `"value"`, and `"percent"`, joined with `+` as in plotly, or `"none"`. `color_discrete_sequence` and `color_discrete_map` color slices in turn and by category, and `labels` renames the values column in tooltips. Hovering a slice outlines it and lists its value and share. The legend is beside the pie by default; pass `legend_position="overlay"` to list it across the top. Clicking a legend entry hides its slice, and the rest fill the pie, and double clicking one shows it alone. `on_click` is called with a dict of a clicked slice's `series`, `label`, `value`, and `fraction` of the total, and `on_legend_click` with the `label` of a legend entry and whether it was `hidden`; return `False` from it to keep the slices as they are.
 
 See [examples/pie_trades.py](examples/pie_trades.py) for live pies, and a pie of a million rows over ten thousand symbols.
 
@@ -613,7 +656,7 @@ venues_sankey = gp.sankey(orders, source="Channel", target="Venue", node_align="
 
 Values are summed per link on the server, so the table can have any number of rows, and only the links are sent to the browser. A ticking table updates the diagram live: each node keeps its color as it grows, shrinks, and moves, and new nodes take the next color. `max_links`, 1000 by default, keeps only the largest links; pass `None` to draw every link.
 
-Nodes are placed in columns along the longest path to them, each as tall as the larger of what flows in and out of it, and ordered to keep links level. `node_align` picks the column of nodes at the ends: `"justify"`, the default, puts nodes nothing flows out of in the last column, `"left"` and `"right"` push nodes as far toward that side as their links allow, and `"center"` is `"left"` with nodes nothing flows into just before their first target. Links that would close a loop are left out. `node_width` and `node_padding` size nodes and the space between them in pixels, and `link_opacity` fades the links, which take the color of the node they flow from. `color_discrete_sequence` and `color_discrete_map` color nodes in turn and by category, and `labels` renames the values column in tooltips. Hovering a node brings out every link through it and lists what flows in and out, and hovering a link lists its value.
+Nodes are placed in columns along the longest path to them, each as tall as the larger of what flows in and out of it, and ordered to keep links level. `node_align` picks the column of nodes at the ends: `"justify"`, the default, puts nodes nothing flows out of in the last column, `"left"` and `"right"` push nodes as far toward that side as their links allow, and `"center"` is `"left"` with nodes nothing flows into just before their first target. Links that would close a loop are left out. `node_width` and `node_padding` size nodes and the space between them in pixels, and `link_opacity` fades the links, which take the color of the node they flow from. `color_discrete_sequence` and `color_discrete_map` color nodes in turn and by category, and `labels` renames the values column in tooltips. Hovering a node brings out every link through it and lists what flows in and out, and hovering a link lists its value. `on_click` is called with a dict of what was clicked: its `kind`, `"node"` or `"link"`, and diagram's `series`, and for a node its `label`, `value_in`, and `value_out`, or for a link its `source`, `target`, and `value`.
 
 See [examples/sankey_flows.py](examples/sankey_flows.py) for a power grid whose flows rise and fall several times a second, live order flows, and a Sankey of a million rows of spending over a hundred departments.
 

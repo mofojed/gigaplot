@@ -48,14 +48,23 @@ import { HoverPainter } from './HoverPainter';
 import {
   LegendPainter,
   hasColorBar,
+  isLegendListed,
   type PlotLegendPosition,
 } from './LegendPainter';
+import {
+  createLegendClickEvent,
+  isolateHidden,
+  setsEqual,
+  toggleHidden,
+  type PlotLegendClickEvent,
+} from './legendInteraction';
 import {
   findHover,
   hoverPointsEqual,
   isTooltipVisible,
   resolveTooltipOptions,
   type PlotHover,
+  type PlotHoverPoint,
   type PlotTooltipOptions,
   type ResolvedTooltipOptions,
 } from './hover';
@@ -98,6 +107,10 @@ const RETAINED_FADE_MS = 200;
 const PENDING_SHOW_DELAY_MS = 100;
 const PENDING_FADE_IN_MS = 150;
 const PENDING_FADE_OUT_MS = 200;
+/** A press that moves farther than this many pixels is a drag, not a click. */
+const CLICK_SLOP_PIXELS = 4;
+/** The viewport settles this long after the last wheel step or call. */
+const RELAYOUT_DELAY_MS = 200;
 
 type XRange = readonly [number, number];
 
@@ -214,10 +227,59 @@ export type PlotWheelBehavior = 'zoom' | 'pan';
 /** A legend beside the plot never takes more than this share of its width. */
 const MAX_LEGEND_WIDTH_FRACTION = 0.4;
 
+/** A click on the plot area, in data units. */
+export interface PlotClick {
+  /** Where the click was, along the primary axes. */
+  x: number;
+  y: number;
+  /**
+   * What the tooltip shows at the click: lines snapped to its x, and the
+   * scatter point, bar, or region under it. Empty for a click on nothing.
+   * Hidden series are left out.
+   */
+  points: PlotHoverPoint[];
+}
+
+/** The range every axis shows, in data units, by id, primary ones included. */
+export type PlotAxisRanges = Record<string, PlotRange>;
+
+/** Where the plot settled after the user or a call moved it. */
+export interface PlotRelayout {
+  /** The viewport along the primary axes, in data units. */
+  viewport: Bounds;
+  axes: PlotAxisRanges;
+}
+
 export interface PlotViewEventMap {
   rendererchanged: { name: string };
-  /** The viewport in data units. */
+  /**
+   * The viewport in data units, whenever it changes, including while
+   * dragging and when the plot follows its data.
+   */
   viewportchanged: { viewport: Bounds };
+  /**
+   * Fired once a zoom, pan, reset, or `setViewport` has settled: when a drag
+   * ends, or shortly after the last wheel step. Unlike `viewportchanged`, it
+   * never fires as the plot follows its data.
+   */
+  relayout: PlotRelayout;
+  /**
+   * A click, not a drag, on the plot area. Fires for each click of a double
+   * click, which also resets the viewport when the plot is interactive.
+   */
+  click: PlotClick;
+  /**
+   * A click on a legend entry, which shows or hides its series unless
+   * prevented. Fires for the first click of a double click.
+   */
+  legendclick: PlotLegendClickEvent;
+  /**
+   * A double click on a legend entry, which shows its series alone unless
+   * prevented, or every series if the others were all hidden.
+   */
+  legenddoubleclick: PlotLegendClickEvent;
+  /** The series hidden changed, with the ids of those hidden now. */
+  visibilitychanged: { hiddenSeries: string[] };
   shapechanged: { shape: PlotShape };
   themechanged: { theme: PlotTheme };
   /** Fired after the renderer has drawn a frame. */
@@ -548,6 +610,26 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   private dragOrigin: { x: number; y: number } | undefined;
 
   /**
+   * Whether each series is hidden, by id, where the user or a call has said,
+   * in place of the source's `hidden`.
+   */
+  private visibilityOverrides = new Map<string, boolean>();
+
+  /**
+   * Where the last press started, in pixels from the container, and the
+   * legend entry under it, to tell clicks from drags.
+   */
+  private press: { x: number; y: number; legendItem?: string } | undefined;
+
+  /** The legend entry last clicked, which a second click double clicks. */
+  private lastLegendClick: string | undefined;
+
+  /** True once the viewport has moved since `relayout` last fired. */
+  private isRelayoutPending = false;
+
+  private relayoutTimeout: ReturnType<typeof setTimeout> | undefined;
+
+  /**
    * Where a shift drag to zoom to a box started, and where it is now, in
    * pixels from the container, kept within the plot area.
    */
@@ -635,6 +717,8 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.handleDoubleClick = this.handleDoubleClick.bind(this);
     this.handleHoverMove = this.handleHoverMove.bind(this);
     this.handlePointerLeave = this.handlePointerLeave.bind(this);
+    this.handlePress = this.handlePress.bind(this);
+    this.handleClick = this.handleClick.bind(this);
     this.renderFrame = this.renderFrame.bind(this);
     this.refreshTheme = this.refreshTheme.bind(this);
 
@@ -716,9 +800,12 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.emit('shapechanged', { shape: this.dataShape });
 
     this.observeSize();
-    // Hover is independent of zoom and pan, so it works on static plots too
+    // Hover, clicks, and the legend are independent of zoom and pan, so they
+    // work on static plots too
     this.container.addEventListener('pointermove', this.handleHoverMove);
     this.container.addEventListener('pointerleave', this.handlePointerLeave);
+    this.container.addEventListener('pointerdown', this.handlePress);
+    this.container.addEventListener('click', this.handleClick);
     if (this.options.interactive !== false) {
       this.addInteractionListeners();
     }
@@ -1170,7 +1257,7 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     if (isRescaled) {
       this.scales = scales;
     }
-    this.shape = toPlotShape(shape, this.scales);
+    this.shape = this.applyVisibility(toPlotShape(shape, this.scales));
     if (previousViewport != null) {
       // Keep showing the same data under the new scales
       const viewport = toPlotBounds(previousViewport, scales);
@@ -1182,6 +1269,71 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
       this.restoreAxisDataRanges(previousAxisRanges);
     }
     return isRescaled;
+  }
+
+  /** A plot shape with each series hidden as the user or a call last said. */
+  private applyVisibility(shape: PlotShape): PlotShape {
+    const { visibilityOverrides } = this;
+    if (visibilityOverrides.size === 0) {
+      return shape;
+    }
+    return {
+      ...shape,
+      series: shape.series.map(series => {
+        const hidden = visibilityOverrides.get(series.id);
+        return hidden == null || hidden === (series.hidden === true)
+          ? series
+          : { ...series, hidden };
+      }),
+    };
+  }
+
+  /** Ids of the series hidden, which the legend lists dimmed. */
+  getHiddenSeries(): string[] {
+    return this.shape.series
+      .filter(series => series.hidden === true)
+      .map(series => series.id);
+  }
+
+  /**
+   * Hides the series with these ids, and shows every other. Hidden series
+   * keep their data and colors, so showing them again is instant.
+   */
+  setHiddenSeries(ids: Iterable<string>): void {
+    const hidden = new Set(ids);
+    if (setsEqual(hidden, new Set(this.getHiddenSeries()))) {
+      return;
+    }
+    const overrides = new Map<string, boolean>();
+    hidden.forEach(id => overrides.set(id, true));
+    this.dataShape.series.forEach(series => {
+      overrides.set(series.id, hidden.has(series.id));
+    });
+    this.visibilityOverrides = overrides;
+    this.shape = this.applyVisibility(toPlotShape(this.dataShape, this.scales));
+    this.renderer?.setShape(this.shape);
+    this.invalidate();
+    this.invalidateHover();
+    this.emit('visibilitychanged', { hiddenSeries: this.getHiddenSeries() });
+  }
+
+  /** Hides a series if shown, or shows it if hidden, as a legend click does. */
+  toggleSeries(id: string): void {
+    this.setHiddenSeries(toggleHidden(new Set(this.getHiddenSeries()), id));
+  }
+
+  /**
+   * Shows a series alone, as a legend double click does, or every series if
+   * the others are all hidden already.
+   */
+  isolateSeries(id: string): void {
+    this.setHiddenSeries(
+      isolateHidden(
+        new Set(this.getHiddenSeries()),
+        id,
+        this.shape.series.filter(isLegendListed).map(series => series.id)
+      )
+    );
   }
 
   /**
@@ -1439,7 +1591,56 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.isViewportPinned = true;
     this.viewRevision += 1;
     this.viewAnimation = undefined;
+    const previous = this.viewport;
     this.applyViewport(viewport);
+    this.scheduleRelayout(previous);
+  }
+
+  /** The range every axis shows, in data units, by id. */
+  getAxisRanges(): PlotAxisRanges {
+    const ranges: PlotAxisRanges = {};
+    getShapeAxes(this.shape).forEach(({ id, dimension }) => {
+      const [min, max] = this.getAxisRange(id, dimension);
+      let scale = dimension === 'x' ? this.scales.x : this.scales.y;
+      if (id !== PRIMARY_X_AXIS && id !== PRIMARY_Y_AXIS) {
+        scale = this.scales.axes?.get(id) ?? linearScale;
+      }
+      ranges[id] = { min: scale.fromPlot(min), max: scale.fromPlot(max) };
+    });
+    return ranges;
+  }
+
+  /**
+   * Fires `relayout` once the viewport settles, if it moved from `previous`:
+   * when the drag in progress ends, or after the wheel or calls stop.
+   */
+  private scheduleRelayout(previous: Bounds): void {
+    if (boundsEqual(previous, this.viewport)) {
+      return;
+    }
+    this.isRelayoutPending = true;
+    if (this.relayoutTimeout != null) {
+      clearTimeout(this.relayoutTimeout);
+      this.relayoutTimeout = undefined;
+    }
+    if (this.dragOrigin != null) {
+      return;
+    }
+    this.relayoutTimeout = setTimeout(() => {
+      this.relayoutTimeout = undefined;
+      this.flushRelayout();
+    }, RELAYOUT_DELAY_MS);
+  }
+
+  private flushRelayout(): void {
+    if (!this.isRelayoutPending || this.isDestroyed) {
+      return;
+    }
+    this.isRelayoutPending = false;
+    this.emit('relayout', {
+      viewport: this.getViewport(),
+      axes: this.getAxisRanges(),
+    });
   }
 
   /**
@@ -1507,7 +1708,9 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.isViewportPinned = false;
     this.viewRevision += 1;
     this.viewAnimation = undefined;
+    const previous = this.viewport;
     this.applyHome();
+    this.scheduleRelayout(previous);
   }
 
   /** Shows home, with every axis at its own home. */
@@ -2491,6 +2694,11 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
   }
 
   private handlePointerDown(event: PointerEvent): void {
+    const point = this.toContainerPoint(event);
+    // Legend entries are clicked, never dragged
+    if (this.legendPainter.hitTest(point.x, point.y) != null) {
+      return;
+    }
     this.container.setPointerCapture(event.pointerId);
     // A tooltip would trail the cursor across the data while panning
     this.setPointer(undefined);
@@ -2506,15 +2714,120 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     if (this.dragOrigin != null || this.zoomBox != null) {
       return;
     }
-    const rect = this.container.getBoundingClientRect();
-    this.setPointer({
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top,
-    });
+    const point = this.toContainerPoint(event);
+    const isOverLegend = this.legendPainter.hitTest(point.x, point.y) != null;
+    this.container.style.cursor = isOverLegend ? 'pointer' : '';
+    // The tooltip of data under a legend entry would hide the entry
+    this.setPointer(isOverLegend ? undefined : point);
   }
 
   private handlePointerLeave(): void {
+    this.container.style.cursor = '';
     this.setPointer(undefined);
+  }
+
+  private handlePress(event: PointerEvent): void {
+    const point = this.toContainerPoint(event);
+    this.press = {
+      ...point,
+      legendItem: this.legendPainter.hitTest(point.x, point.y),
+    };
+  }
+
+  /**
+   * A click on a legend entry shows or hides its series, and a second click
+   * on it, as the browser counts a double click, isolates it. A click on the
+   * plot area reports what is there. Presses that dragged are not clicks.
+   */
+  private handleClick(event: MouseEvent): void {
+    const { press } = this;
+    const point = this.toContainerPoint(event);
+    if (
+      press == null ||
+      Math.hypot(point.x - press.x, point.y - press.y) > CLICK_SLOP_PIXELS
+    ) {
+      return;
+    }
+    const legendItem = this.legendPainter.hitTest(point.x, point.y);
+    if (legendItem != null) {
+      if (legendItem === press.legendItem) {
+        this.clickLegendItem(
+          legendItem,
+          event.detail >= 2 && legendItem === this.lastLegendClick
+        );
+      }
+      return;
+    }
+    this.lastLegendClick = undefined;
+    if (this.hasListeners('click')) {
+      const click = this.findClick(point);
+      if (click != null) {
+        this.emit('click', click);
+      }
+    }
+  }
+
+  private clickLegendItem(seriesId: string, isDouble: boolean): void {
+    const descriptor = this.shape.series.find(({ id }) => id === seriesId);
+    if (descriptor == null) {
+      return;
+    }
+    this.lastLegendClick = isDouble ? undefined : seriesId;
+    const event = createLegendClickEvent(
+      seriesId,
+      descriptor.name,
+      new Set(this.getHiddenSeries())
+    );
+    this.emit(isDouble ? 'legenddoubleclick' : 'legendclick', event);
+    if (event.defaultPrevented) {
+      return;
+    }
+    if (isDouble) {
+      this.isolateSeries(seriesId);
+    } else {
+      this.toggleSeries(seriesId);
+    }
+  }
+
+  /** What is at a point in pixels from the container, if it is on the plot area. */
+  private findClick(point: { x: number; y: number }): PlotClick | undefined {
+    const area = this.getPlotArea();
+    const cursor = { x: point.x - area.left, y: point.y - area.top };
+    if (
+      !(area.width > 0) ||
+      !(area.height > 0) ||
+      cursor.x < 0 ||
+      cursor.y < 0 ||
+      cursor.x > area.width ||
+      cursor.y > area.height
+    ) {
+      return undefined;
+    }
+    const { renderer, viewport } = this;
+    const hover =
+      renderer?.getSeriesData != null
+        ? this.toPlotStackedValues(
+            findHover({
+              shape: this.shape,
+              viewport,
+              seriesViewports: this.getSeriesViewports(),
+              area,
+              cursor,
+              theme: this.theme,
+              getSeriesData: id => renderer.getSeriesData?.(id),
+            })
+          )
+        : undefined;
+    const plotX =
+      viewport.xMin + (cursor.x / area.width) * (viewport.xMax - viewport.xMin);
+    const plotY =
+      viewport.yMax -
+      (cursor.y / area.height) * (viewport.yMax - viewport.yMin);
+    const data = hoverToData(
+      hover ?? { x: plotX, y: plotY, points: [] },
+      this.scales
+    ) as PlotHover;
+    return { x: data.x, y: data.y, points: data.points };
   }
 
   private setPointer(pointer: { x: number; y: number } | undefined): void {
@@ -2558,9 +2871,21 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     if (this.container.hasPointerCapture(event.pointerId)) {
       this.container.releasePointerCapture(event.pointerId);
     }
+    // A drag reports where it settled as it ends
+    if (this.isRelayoutPending) {
+      if (this.relayoutTimeout != null) {
+        clearTimeout(this.relayoutTimeout);
+        this.relayoutTimeout = undefined;
+      }
+      this.flushRelayout();
+    }
   }
 
-  private handleDoubleClick(): void {
+  private handleDoubleClick(event: MouseEvent): void {
+    const point = this.toContainerPoint(event);
+    if (this.legendPainter.hitTest(point.x, point.y) != null) {
+      return;
+    }
     this.resetViewport();
   }
 
@@ -2581,6 +2906,12 @@ export class PlotView extends PlotEventEmitter<PlotViewEventMap> {
     this.removeInteractionListeners();
     this.container.removeEventListener('pointermove', this.handleHoverMove);
     this.container.removeEventListener('pointerleave', this.handlePointerLeave);
+    this.container.removeEventListener('pointerdown', this.handlePress);
+    this.container.removeEventListener('click', this.handleClick);
+    if (this.relayoutTimeout != null) {
+      clearTimeout(this.relayoutTimeout);
+      this.relayoutTimeout = undefined;
+    }
     this.source.removeEventListener('shapechanged', this.handleShapeChanged);
     this.source.removeEventListener('datachanged', this.handleDataChanged);
     this.source.removeEventListener('error', this.handleSourceError);

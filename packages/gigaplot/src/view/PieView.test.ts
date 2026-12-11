@@ -228,3 +228,54 @@ it('moves slices to their new sizes, growing new ones and shrinking old ones', a
   view.destroy();
   nowSpy.mockRestore();
 });
+
+it('hides a label clicked in the legend, keeping the colors of the rest', async () => {
+  const view = new PieView(container, makeSource(), {
+    legendPosition: 'overlay',
+  });
+  const idle = waitForIdle(view);
+  await view.initialize();
+  await idle;
+  await nextFrame();
+  const before = getSlices(view);
+  const onLegendClick = jest.fn();
+  view.addEventListener('legendclick', onLegendClick);
+
+  // The first entry of the legend across the top is the largest slice, c
+  container.dispatchEvent(
+    new MouseEvent('pointerdown', { clientX: 12, clientY: 10 })
+  );
+  container.dispatchEvent(
+    new MouseEvent('click', { clientX: 12, clientY: 10, detail: 1 })
+  );
+  await nextFrame();
+
+  expect(onLegendClick).toHaveBeenCalledWith(
+    expect.objectContaining({ seriesId: 'c', name: 'c' })
+  );
+  expect(view.getHiddenSeries()).toEqual(['c']);
+  const after = getSlices(view);
+  expect(Object.keys(after)).toEqual(['b', 'a']);
+  expect(after.a[0]).toBe(before.a[0]);
+  expect(after.b[0]).toBe(before.b[0]);
+  view.destroy();
+});
+
+it('reports the slice clicked', async () => {
+  const view = new PieView(container, makeSource());
+  const idle = waitForIdle(view);
+  await view.initialize();
+  await idle;
+  await nextFrame();
+  const { centerX, centerY, radius } = view.getPies()[0].geometry;
+  const onClick = jest.fn();
+  view.addEventListener('click', onClick);
+
+  const at = { clientX: centerX + radius / 2, clientY: centerY };
+  container.dispatchEvent(new MouseEvent('pointerdown', at));
+  container.dispatchEvent(new MouseEvent('click', { ...at, detail: 1 }));
+  expect(onClick).toHaveBeenCalledWith(
+    expect.objectContaining({ seriesId: 'sales', label: 'c', value: 5 })
+  );
+  view.destroy();
+});

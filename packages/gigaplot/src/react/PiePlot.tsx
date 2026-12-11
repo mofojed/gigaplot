@@ -5,6 +5,10 @@ import type { PlotAnimationOptions } from '../view/seriesAnimation';
 import type { PlotLegendPosition } from '../view/LegendPainter';
 import type { PieHover } from '../view/PieHoverPainter';
 import { PieView, type PieOptions } from '../view/PieView';
+import {
+  listenForLegendClicks,
+  type PlotLegendClickHandler,
+} from './legendClicks';
 
 export interface PiePlotProps extends PieOptions {
   /** A source of `pie` series, drawn side by side. */
@@ -35,6 +39,20 @@ export interface PiePlotProps extends PieOptions {
   onFrame?: () => void;
   /** Called when the slice under the cursor changes, including to none. */
   onHover?: (hover: PieHover | undefined) => void;
+  /** Called for a click on a slice, with the slice. */
+  onClick?: (slice: PieHover) => void;
+  /**
+   * Called for a click on a legend entry, which shows or hides its slices
+   * unless this returns `false`, or a promise of `false`.
+   */
+  onLegendClick?: PlotLegendClickHandler;
+  /**
+   * Called for a double click on a legend entry, which shows its slices
+   * alone unless this returns `false`, or a promise of `false`.
+   */
+  onLegendDoubleClick?: PlotLegendClickHandler;
+  /** Called when slices are hidden or shown, with the labels of those hidden. */
+  onVisibilityChanged?: (hiddenLabels: string[]) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -63,14 +81,28 @@ export function PiePlot({
   onRendererChanged,
   onFrame,
   onHover,
+  onClick,
+  onLegendClick,
+  onLegendDoubleClick,
+  onVisibilityChanged,
   onError,
 }: PiePlotProps): JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<PieView | null>(null);
 
   // Latest values are read through refs so changing them does not recreate the view
-  const callbacksRef = useRef({ onRendererChanged, onFrame, onHover, onError });
-  callbacksRef.current = { onRendererChanged, onFrame, onHover, onError };
+  const callbacks = {
+    onRendererChanged,
+    onFrame,
+    onHover,
+    onClick,
+    onLegendClick,
+    onLegendDoubleClick,
+    onVisibilityChanged,
+    onError,
+  };
+  const callbacksRef = useRef(callbacks);
+  callbacksRef.current = callbacks;
   const initialRef = useRef({
     theme,
     tooltip,
@@ -110,11 +142,22 @@ export function PiePlot({
         callbacksRef.current.onError?.(error)
       );
       pieView.addEventListener('frame', () => callbacksRef.current.onFrame?.());
+      pieView.addEventListener('click', slice =>
+        callbacksRef.current.onClick?.(slice)
+      );
+      pieView.addEventListener('visibilitychanged', ({ hiddenSeries }) =>
+        callbacksRef.current.onVisibilityChanged?.(hiddenSeries)
+      );
+      const stopLegendClicks = listenForLegendClicks(
+        pieView,
+        () => callbacksRef.current
+      );
       pieView.initialize().catch(error => {
         callbacksRef.current.onError?.(error);
       });
       setView(pieView);
       return () => {
+        stopLegendClicks();
         pieView.destroy();
         setView(null);
       };

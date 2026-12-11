@@ -46,6 +46,18 @@ cover it. With `legendPosition: 'right'` it is drawn beside the plot area
 instead, and the plot area narrows to fit the widest series name, up to 40% of
 the plot's width.
 
+The legend is interactive, as plotly's is. `LegendPainter` records where it
+drew each entry, and `PlotView` hit tests clicks against them, so a press on an
+entry never pans. A click hides or shows the entry's series, and a double
+click, as the browser counts one, shows it alone, or every series again if the
+rest were all hidden. Each fires a `legendclick` or `legenddoubleclick` event
+first, which can `preventDefault`. Hidden series are marked `hidden` on the
+descriptors of the plot space shape: renderers skip them without dropping their
+data or changing anyone's colorway color, hover and clicks pass over them, and
+the legend dims them by the theme's `legendHiddenOpacity`. A source can start a
+series hidden the same way. `setHiddenSeries`, `toggleSeries`, and
+`isolateSeries` change them from code, and `visibilitychanged` reports them.
+
 A `choropleth` series is not listed in the legend. Its color scale is shown in a
 color bar at the right of the plot instead, drawn by `LegendPainter` on the
 legend layer, with ticks over its value range and its name above it, unless its
@@ -259,6 +271,16 @@ the hovered points whether or not anything is drawn, for apps that render their
 own tooltip. Hit testing is a linear scan, so it is skipped entirely when
 nothing is drawn and nobody listens.
 
+A click on the plot area, as opposed to a drag, hit tests the same way and
+fires a `click` event of where it was, in data units, and the points a tooltip
+would show there, which may be none. Zooming and panning fire
+`viewportchanged` on every step, including as the plot follows its data, so
+`relayout` reports only where the user or a call left the viewport: when a
+drag ends, or 200 ms after the last wheel step, reset, or `setViewport`, with
+the range of every axis by id. The React `Plot` takes `onLegendClick`
+handlers that return `false`, or a promise of it, to keep the series as they
+are, which lets a handler on a server decide.
+
 Values are formatted by the shape's `xAxisFormatter` and `yAxisFormatter`, or
 by `formatValue`, which shows as many decimals as one screen pixel resolves.
 
@@ -432,7 +454,8 @@ pie has no axes or viewport, so it shares the model, sources, theme, and
   draws every slice, cut apart by outlines in `pieBorderColor`, and writes
   each slice's `textInfo` on it in a color contrasting with the slice, only
   where it fits. The legend lists each label once, beside the pies by
-  default, or in a row of its own across the top. `PieHoverPainter` outlines
+  default, or in a row of its own across the top. Clicking an entry hides
+  its slices, and the rest fill the pie, as in `PlotView`. `PieHoverPainter` outlines
   the slice under the cursor, and lists its value and share in the same
   tooltip box 3D plots use.
 - **Rendering.** Pies are drawn with Canvas 2D, and report `canvas` as their
@@ -443,8 +466,10 @@ pie has no axes or viewport, so it shares the model, sources, theme, and
   refuses other series the same way.
 
 `PieView` and `SankeyView` share `CanvasChartView`, which owns the container,
-the canvases, the theme, sizing, frames, data requests and deltas, and the
-cursor, so each only lays out, paints, and hit tests its own data.
+the canvases, the theme, sizing, frames, data requests and deltas, the
+cursor, clicks, and legend clicks, so each only lays out, paints, and hit
+tests its own data. A click on a slice, node, or link fires `click` with what
+the hover would report.
 
 ## Sankey diagrams
 
@@ -542,7 +567,7 @@ change and hands the result to both `AxisPainter` and the renderer. See
 
 ## What is not here yet
 
-Interactive legends (toggling series), hover on
+Hover on
 plots under a CSS transform (the
 cursor is mapped through the bounding client rect), scales on 3D axes, series
 types beyond scatter, line, area, OHLC, candlestick, gantt, choropleth, pie,

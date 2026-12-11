@@ -7,6 +7,8 @@ import {
   LayeredDataSource,
   Plot,
   type LayeredAxisOptions,
+  type PlotClick,
+  type PlotRelayout,
   type PlotAxisSide,
   type PlotColorScale,
   type PlotFill,
@@ -24,8 +26,16 @@ import TableDataSource, {
 import type { DownsampleParams } from "./downsampleParams";
 import { InstantAxis } from "./instants";
 import { createInstantFormatter } from "./instantFormatter";
+import {
+  toServerClick,
+  toServerLegendClick,
+  toServerRelayout,
+  type LayeredEventContext,
+  type ServerCallback,
+} from "./plotEvents";
 import { getTooltipOptions, type TooltipProp } from "./tooltipOptions";
 import { useFetchedTable } from "./useFetchedTable";
+import { useServerEvent, useServerLegendClick } from "./useServerEvents";
 
 const CONTAINER_STYLE = {
   position: "relative",
@@ -125,6 +135,15 @@ export interface LayeredGigaplotViewProps {
    * default duration, or the duration in milliseconds.
    */
   animation?: AnimationProp;
+  /** Called with what was clicked on the plot area. See `toServerClick`. */
+  onClick?: ServerCallback | null;
+  /**
+   * Called for a click on a legend entry, which shows or hides its series
+   * once it returns, unless it returns `False`.
+   */
+  onLegendClick?: ServerCallback | null;
+  /** Called with the range of every axis once a zoom or pan settles. */
+  onRelayout?: ServerCallback | null;
 }
 
 /** What a layer's source is made from, which recreates it when it changes. */
@@ -227,6 +246,9 @@ export function LayeredGigaplotView({
   legendPosition,
   wheel,
   animation,
+  onClick,
+  onLegendClick,
+  onRelayout,
 }: LayeredGigaplotViewProps): JSX.Element {
   const dh = useApi();
   const [error, setError] = useState<unknown>(null);
@@ -247,18 +269,19 @@ export function LayeredGigaplotView({
     axes: axes ?? null,
     title: title ?? null,
   });
-  const { source, layerSources } = useMemo(() => {
+  const { source, layerSources, axisInstants } = useMemo(() => {
     const structure = JSON.parse(structureKey) as {
       layers: LayerStructure[];
       axes: Record<string, GigaplotAxisProps> | null;
       title: string | null;
     };
+    // Axis ids are unique across dimensions, so they key the axes alone
     const instantAxes = new Map<string, InstantAxis>();
-    const getInstants = (key: string): InstantAxis => {
-      let instants = instantAxes.get(key);
+    const getInstants = (axisId: string): InstantAxis => {
+      let instants = instantAxes.get(axisId);
       if (instants == null) {
         instants = new InstantAxis();
-        instantAxes.set(key, instants);
+        instantAxes.set(axisId, instants);
       }
       return instants;
     };
@@ -287,8 +310,8 @@ export function LayeredGigaplotView({
               stacked: stacked ?? false,
               xScale,
               yScale,
-              xInstants: getInstants(`x:${xAxis ?? "x"}`),
-              yInstants: getInstants(`y:${yAxis ?? "y"}`),
+              xInstants: getInstants(xAxis ?? "x"),
+              yInstants: getInstants(yAxis ?? "y"),
               onViewportChange: isDownsampled
                 ? (params) => onViewportChangesRef.current[index]?.(params)
                 : undefined,
@@ -324,8 +347,40 @@ export function LayeredGigaplotView({
         { title: structure.title ?? undefined, axes: axisOptions },
       ),
       layerSources: sources,
+      axisInstants: instantAxes as ReadonlyMap<string, InstantAxis>,
     };
   }, [dh, structureKey]);
+
+  const eventContext = useMemo<LayeredEventContext>(
+    () => ({
+      getAxisInstants: (axisId) => axisInstants.get(axisId),
+      getCategory: (layer, row) => {
+        const layerSource = layerSources[layer];
+        return layerSource instanceof TableDataSource
+          ? layerSource.getCategory(row)
+          : undefined;
+      },
+    }),
+    [axisInstants, layerSources],
+  );
+  const handleClick = useServerEvent(
+    onClick,
+    useCallback(
+      (click: PlotClick) => toServerClick(click, eventContext),
+      [eventContext],
+    ),
+  );
+  const handleRelayout = useServerEvent(
+    onRelayout,
+    useCallback(
+      (relayout: PlotRelayout) => toServerRelayout(relayout, eventContext),
+      [eventContext],
+    ),
+  );
+  const handleLegendClick = useServerLegendClick(
+    onLegendClick,
+    toServerLegendClick,
+  );
 
   useEffect(() => {
     setError(null);
@@ -381,6 +436,9 @@ export function LayeredGigaplotView({
           legendPosition={legendPosition}
           wheel={wheel ?? undefined}
           animation={animationOptions}
+          onClick={handleClick}
+          onLegendClick={handleLegendClick}
+          onRelayout={handleRelayout}
           onError={handleError}
         />
       )}
