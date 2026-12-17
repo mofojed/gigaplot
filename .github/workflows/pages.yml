@@ -18,11 +18,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    name: Deploy
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
+    name: Build
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -38,5 +35,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: packages/gigaplot-demo/build
+
+  # A separate job because deploy-pages lists the run's artifacts once, with no
+  # retry, and in the same job that list can lag the upload and come back empty.
+  deploy:
+    name: Deploy
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
