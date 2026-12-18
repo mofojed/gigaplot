@@ -8,8 +8,8 @@ rows.
 server needed.
 
 > [!WARNING]
-> gigaplot is experimental. It is not published yet, and its APIs, Python
-> functions, and rendering may change without notice.
+> gigaplot is experimental. Its APIs, Python functions, and rendering may
+> change without notice.
 
 ![The gigaplot showcase dashboard in Deephaven: live candles, 50 million row lines, a 6 million point galaxy, stacked areas, market hours, and 3D plots](deephaven-plugin-gigaplot/_assets/showcase-dashboard.png)
 
@@ -317,6 +317,26 @@ where you can [play Doom in a plot](https://mofojed.github.io/gigaplot/#doom).
     </td>
   </tr>
 </table>
+
+## Install
+
+The library is on [npm](https://www.npmjs.com/package/gigaplot):
+
+```bash
+npm install gigaplot
+```
+
+The Deephaven plugin is on
+[PyPI](https://pypi.org/project/deephaven-plugin-gigaplot/). Install it in
+the Python environment of your Deephaven server, and restart the server:
+
+```bash
+pip install deephaven-plugin-gigaplot
+```
+
+See the [library README](packages/gigaplot/README.md) and the
+[plugin README](deephaven-plugin-gigaplot/README.md) to get started with
+each.
 
 ## In this repository
 

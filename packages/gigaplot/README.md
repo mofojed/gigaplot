@@ -13,18 +13,11 @@ as the nights and weekends of a business calendar.
 
 ## Install
 
-gigaplot is not published to npm yet. Until it is, build it from a clone of
-[the repository](https://github.com/mofojed/gigaplot) and install the packed
-tarball:
-
 ```bash
-npm install                    # from the repository root
-npm run build -w gigaplot
-npm pack -w gigaplot           # writes gigaplot-<version>.tgz
-npm install --save /path/to/gigaplot-<version>.tgz   # from your app
+npm install gigaplot
 ```
 
-Once it is published, `npm install --save gigaplot` will do.
+React 18 or later is a peer dependency.
 
 ## Usage
 
