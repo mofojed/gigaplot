@@ -1,6 +1,6 @@
 {
   "name": "gigaplot",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "GPU accelerated plotting library",
   "author": "Deephaven Data Labs LLC",
   "license": "Apache-2.0",
