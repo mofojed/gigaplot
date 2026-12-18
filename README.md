@@ -271,7 +271,9 @@ See the [plugin's Sankey examples](deephaven-plugin-gigaplot/README.md#sankey-di
 
 From the [demo app](packages/gigaplot-demo), which runs with `npm start` and
 needs no server. It is also [published](https://mofojed.github.io/gigaplot/),
-where you can [play Doom in a plot](https://mofojed.github.io/gigaplot/#doom).
+where you can [play Doom in a plot](https://mofojed.github.io/gigaplot/#doom),
+or [Scorched Earth](https://mofojed.github.io/gigaplot/#scorched-earth), run
+by the plot's click, hover, viewport, and legend events.
 
 <table>
   <tr>

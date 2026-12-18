@@ -573,6 +573,41 @@ test("plays Doom in a palette scatter, ridgelines, and a 3D height field", async
   await expectDrawn(page);
 });
 
+test("fires a Scorched Earth shell where the plot is clicked", async ({
+  page,
+}) => {
+  await page.getByTestId("renderer-select").selectOption("canvas");
+  await page.getByTestId("example-scorched-earth").click();
+  await expectReady(page);
+  await expectDrawn(page);
+  await expect(page.getByTestId("scorched-earth-turn")).toHaveText(
+    "Red's turn",
+  );
+
+  const canvas = page.locator(DATA_CANVAS);
+  const box = await canvas.boundingBox();
+  const before = await canvas.screenshot();
+  // Up and to the right of Red, which starts on the left
+  await page.mouse.click(
+    (box?.x ?? 0) + (box?.width ?? 0) * 0.4,
+    (box?.y ?? 0) + (box?.height ?? 0) * 0.3,
+  );
+
+  await expect(page.getByTestId("scorched-earth-events")).toContainText(
+    "onClick",
+  );
+  await expect(page.getByTestId("scorched-earth-message")).toContainText(
+    "Red fires",
+  );
+  // The shell lands, the ground is blasted, and Blue takes the next turn
+  await expect(page.getByTestId("scorched-earth-turn")).toHaveText(
+    "Blue's turn",
+    { timeout: 15_000 },
+  );
+  expect((await canvas.screenshot()).equals(before)).toBe(false);
+  await expect(page.getByTestId("plot-error")).toHaveCount(0);
+});
+
 test("drags a 3D plot to rotate it", async ({ page }) => {
   await page.getByTestId("renderer-select").selectOption("canvas");
   await page.getByTestId("example-scatter-3d").click();

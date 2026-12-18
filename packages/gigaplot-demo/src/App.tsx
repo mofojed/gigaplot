@@ -32,6 +32,7 @@ import {
   type StressOptions,
 } from "./examples";
 import { PlotCube } from "./PlotCube";
+import { ScorchedEarthDemo } from "./scorchedEarth/ScorchedEarthDemo";
 import { RollingScatterSource } from "./sources/RollingScatterSource";
 import { isStreamable } from "./sources/StreamableSource";
 import "./App.scss";
@@ -75,6 +76,7 @@ const LAYOUT_THEMES: Record<ExampleLayout, PlotThemeOverrides | undefined> = {
   stack: undefined,
   quad: undefined,
   doom: undefined,
+  "scorched-earth": undefined,
 };
 
 const TOOLTIP_PARTS: {
@@ -190,7 +192,10 @@ export function App(): JSX.Element {
   );
   const isPie = example.pie != null;
   const isSankey = example.sankey != null;
-  const hasPlot2D = !isPie && !isSankey && plotsAre3D.some((is3D) => !is3D);
+  // The game draws its own plot, which takes clicks rather than panning
+  const isGame = layout === "scorched-earth";
+  const hasPlot2D =
+    !isPie && !isSankey && !isGame && plotsAre3D.some((is3D) => !is3D);
   const hasPlot3D = !isPie && !isSankey && plotsAre3D.some((is3D) => is3D);
 
   const sources = useMemo<PlotDataSource[]>(
@@ -645,6 +650,15 @@ export function App(): JSX.Element {
               onError={handleError}
             />
           </Suspense>
+        )}
+        {isGame && (
+          <ScorchedEarthDemo
+            key={rendererChoice}
+            rendererPreference={RENDERER_PREFERENCES[rendererChoice]}
+            legendPosition={legendPosition}
+            onRendererChanged={setActiveRenderer}
+            onError={handleError}
+          />
         )}
         {(layout === "stack" || layout === "quad") && (
           <div

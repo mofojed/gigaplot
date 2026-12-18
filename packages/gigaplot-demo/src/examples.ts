@@ -70,7 +70,7 @@ export interface ExampleOptions {
 }
 
 export type ExampleLayout =
-  "single" | "grid" | "cube" | "stack" | "quad" | "doom";
+  "single" | "grid" | "cube" | "stack" | "quad" | "doom" | "scorched-earth";
 
 /** Scales a plot uses in place of its source's. Keep them stable. */
 export interface PlotScaleOverrides {
@@ -1648,6 +1648,21 @@ export const examples: PlotExample[] = [
       "million points. Ridgelines draws it as the Unknown Pleasures album " +
       "cover, and the height field stands every pixel up in 3D.",
     layout: "doom",
+    // The page runs the game and its source itself
+    createSources: () => [],
+  },
+  {
+    id: "scorched-earth",
+    name: "Scorched Earth",
+    description:
+      "Tanks take turns shelling each other over hills, played with the " +
+      "plot's event handlers. The ground is an area series and the tanks " +
+      "are filled areas. onClick fires a shell toward the click, which " +
+      "flies under gravity and wind and blasts a crater the ground and " +
+      "tanks fall into. onHover reads the ground under the cursor, " +
+      "onViewportChanged tells the game where shells leave the screen, and " +
+      "onLegendClick keeps tanks from being hidden.",
+    layout: "scorched-earth",
     // The page runs the game and its source itself
     createSources: () => [],
   },
