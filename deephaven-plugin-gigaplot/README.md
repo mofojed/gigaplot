@@ -3,7 +3,7 @@
 A Deephaven element plugin that plots tables with [gigaplot](../packages/gigaplot), generated from the element template in [deephaven-plugins](https://github.com/deephaven/deephaven-plugins).
 
 > [!WARNING]
-> This plugin is experimental. It is not published yet, and its Python API may change without notice.
+> This plugin is experimental. Its Python API may change without notice.
 
 Plots draw with WebGPU, follow ticking tables as they update, and downsample tables of tens of millions of rows on the server, so the browser only receives what fits on screen. See [Using the Plugin](#using-the-plugin) to get started.
 
@@ -126,14 +126,20 @@ rm -rf build dist
 
 ## Installing the Plugin
 
-The plugin can be installed into a Deephaven instance with `pip install <wheel file>`.
+The plugin is published to [PyPI](https://pypi.org/project/deephaven-plugin-gigaplot/). Install it in the Python environment that runs your Deephaven server, then restart the server:
+
+```sh
+pip install deephaven-plugin-gigaplot
+```
+
+To install a plugin you built yourself, use `pip install <wheel file>` instead.
 The wheel file is stored in the `dist` directory after building the plugin.
 Exactly how this is done will depend on how you are running Deephaven.
 If using the venv created above, the plugin and server can be created with the following commands:
 
 ```sh
 pip install deephaven-server
-pip install dist/deephaven_plugin_gigaplot-0.0.1.dev0-py3-none-any.whl
+pip install dist/deephaven_plugin_gigaplot-*.whl
 deephaven server
 ```
 
@@ -862,43 +868,8 @@ print(version("deephaven_plugin_gigaplot"))
 
 Check both the Python and JavaScript logs for errors as either side could be causing the issue.
 
-## Distributing the Plugin
+## Releasing the Plugin
 
-To distribute the plugin, you can upload the wheel file to a package repository, such as [PyPI](https://pypi.org/).
-The version of the plugin can be updated in the `setup.cfg` file.
+Releases are published to PyPI by the release workflow, with trusted publishing, from a tag that `tools/release.sh` pushes. Do not upload wheels or edit the version in `setup.cfg` by hand. See [RELEASE.md](../RELEASE.md).
 
-There is a separate instance of PyPI for testing purposes.
-Start by creating an account at [TestPyPI](https://test.pypi.org/account/register/).
-Then, get an API token from [account management](https://test.pypi.org/manage/account/#api-tokens), setting the “Scope” to “Entire account”.
-
-To upload to the test instance, use the following commands:
-
-```sh
-python -m pip install --upgrade twine
-python -m twine upload --repository testpypi dist/*
-```
-
-Now, you can install the plugin from the test instance. The extra index is needed to find dependencies:
-
-```sh
-pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ deephaven_plugin_gigaplot
-```
-
-For a production release, create an account at [PyPI](https://pypi.org/account/register/).
-Then, get an API token from [account management](https://pypi.org/manage/account/#api-tokens), setting the “Scope” to “Entire account”.
-
-To upload to the production instance, use the following commands.
-Note that `--repository` is the production instance by default, so it can be omitted:
-
-```sh
-python -m pip install --upgrade twine
-python -m twine upload dist/*
-```
-
-Now, you can install the plugin from the production instance:
-
-```sh
-pip install deephaven_plugin_gigaplot
-```
-
-See the [Python packaging documentation](https://packaging.python.org/en/latest/tutorials/packaging-projects/#uploading-the-distribution-archives) for more information.
+The long description on PyPI is this README. `setup.py` rewrites its relative links and images to absolute GitHub URLs, pointing at the release tag, since PyPI cannot resolve relative paths.
